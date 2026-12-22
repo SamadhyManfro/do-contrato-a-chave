@@ -11,6 +11,9 @@ export const INDICES_BCB = {
   'TXIMOB': { nome: 'Juros do crédito imobiliário (média, % a.a.)', sgs: 20774 },
 };
 
+// Moedas usadas só na comparação (não corrigem parcelas). Preço em R$, um valor por mês.
+export const ATIVOS = { EUR: { nome: 'Euro (R$)' }, BTC: { nome: 'Bitcoin (R$)' } };
+
 export const CUB_PROJETOS = {
   'R1-B': 1, 'PP-4-B': 2, 'R8-B': 3, 'PIS': 4, 'R1-N': 5, 'PP-4-N': 6, 'R8-N': 7, 'R16-N': 8,
   'R1-A': 9, 'R8-A': 10, 'R16-A': 11, 'CAL-8-N': 12, 'CSL-8-N': 13, 'CSL-16-N': 14,
@@ -88,7 +91,7 @@ export function nomeIndice(key) {
     const [, uf, proj, des] = key.split(':');
     return `CUB/${uf} ${proj}${des === 'com' ? ' (desonerado)' : ''}`;
   }
-  return INDICES_BCB[key]?.nome || key;
+  return INDICES_BCB[key]?.nome || ATIVOS[key]?.nome || key;
 }
 
 /** Taxa mensal histórica (variações mês a mês) de uma série. */
@@ -105,6 +108,7 @@ function variacoesMensais(serie) {
 
 /** Taxa mensal projetada para meses sem índice publicado. */
 export function taxaProjetada(key, serie, config = {}) {
+  if (ATIVOS[key]) return 0; // moeda não tem projeção: no futuro vale a última cotação
   const base = baseIndice(key);
   const mult = { otimista: 0.5, base: 1, pessimista: 1.5 }[config.cenario || 'base'] ?? 1;
   let r;
@@ -392,19 +396,29 @@ export function analisar(p, ctx, opts = {}) {
     cdiLiquido += amt + (bruto - amt) * (1 - aliq);
   }
 
-  // série temporal para gráfico (acumulado investido vs. CDI)
+  // mesma ideia com euro e bitcoin: compra no mês de cada desembolso, avalia na data final (sem IR nem taxas)
+  const moedas = {};
+  for (const k of Object.keys(ATIVOS)) {
+    const n = ctx.get(k);
+    const ok = saidas.length && n.primeiro && saidas.every(f => f.data.slice(0, 7) >= n.primeiro);
+    moedas[k] = ok ? { nivel: n.nivel, valor: saidas.reduce((s, f) => s - f.valor * n.nivel(fimMes) / n.nivel(f.data.slice(0, 7)), 0) } : null;
+  }
+
+  // série temporal para gráfico (acumulado investido vs. CDI, euro e bitcoin)
   const serie = [];
   if (saidas.length) {
     const ini = saidas.map(f => f.data.slice(0, 7)).sort()[0];
     for (const m of monthRange(ini, fimMes)) {
-      let inv = 0, noCdi = 0;
+      let inv = 0, noCdi = 0, eur = 0, btc = 0;
       for (const f of saidas) {
         const fm = f.data.slice(0, 7);
         if (fm > m) continue;
         inv += -f.valor;
         noCdi += -f.valor * cdi.nivel(m) / cdi.nivel(fm);
+        if (moedas.EUR) eur += -f.valor * moedas.EUR.nivel(m) / moedas.EUR.nivel(fm);
+        if (moedas.BTC) btc += -f.valor * moedas.BTC.nivel(m) / moedas.BTC.nivel(fm);
       }
-      serie.push({ mes: m, investido: inv, cdi: noCdi });
+      serie.push({ mes: m, investido: inv, cdi: noCdi, eur: moedas.EUR ? eur : null, btc: moedas.BTC ? btc : null });
     }
   }
 
@@ -417,6 +431,7 @@ export function analisar(p, ctx, opts = {}) {
     valorMercado, corretagem, custosVenda, ir, irEstimado, irInformado, saldoQuitado, recebidoLiquido,
     lucro, roi: investido ? lucro / investido : null,
     tir, cdiBruto, cdiLiquido,
+    euro: moedas.EUR?.valor ?? null, bitcoin: moedas.BTC?.valor ?? null,
     vsCdi: recebidoLiquido - cdiLiquido,
     pctPago: (totalPagoParcelas + totalPrevistoRestante) ? totalPagoParcelas / (totalPagoParcelas + totalPrevistoRestante) : 0,
     parcelasPagas: pagas.length, parcelasTotal: parcelas.length,
@@ -671,7 +686,7 @@ export function novoImovel() {
 
 /** Índices necessários por todos os imóveis (para atualização automática). */
 export function indicesNecessarios(data) {
-  const set = new Set(['CDI', 'TR', 'TXIMOB']);
+  const set = new Set(['CDI', 'TR', 'TXIMOB', 'EUR', 'BTC']);
   for (const p of data.imoveis || []) {
     for (const f of ['obra', 'pos']) { const k = indexKey(p, f); if (k) set.add(k); }
   }

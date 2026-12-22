@@ -1,5 +1,6 @@
 // Busca automática de índices:
 //  - Banco Central (API SGS): INCC-DI, INCC-M, IPCA, IGP-M, CDI
+//  - Banco Central (SGS 21619): euro, cotação de venda. Mercado Bitcoin (API pública): bitcoin em reais
 //  - CBIC (cub.org.br): CUB/m² estadual, lido do PDF "Evolução dos custos dos projetos-padrão"
 
 const SGS = { 'INCC-DI': 192, 'INCC-M': 7456, 'IPCA': 433, 'IGPM': 189, 'CDI': 4391, 'TR': 7811, 'TXIMOB': 20774 };
@@ -35,6 +36,42 @@ async function buscarBCB(key, desde = '01/01/2012') {
   // TXIMOB já é uma taxa anual, não uma variação mensal
   return { tipo: key === 'TXIMOB' ? 'taxa' : 'percentual', valores, fonte: `Banco Central — SGS ${code}` };
 }
+
+/** Uma cotação por mês: a média dos dias; no mês atual, a última cotação. `dias` = [['AAAA-MM-DD', valor], …] */
+function cotacaoMensal(dias, mesAtual = new Date().toISOString().slice(0, 7)) {
+  const soma = {}, valores = {};
+  let ultimo = '';
+  for (const [dia, v] of dias) {
+    if (!(v > 0)) continue;
+    const m = dia.slice(0, 7);
+    if (m === mesAtual) { if (dia >= ultimo) { ultimo = dia; valores[m] = v; } continue; }
+    (soma[m] ||= [0, 0])[0] += v; soma[m][1]++;
+  }
+  for (const [m, [t, n]] of Object.entries(soma)) valores[m] = Math.round(t / n * 1e4) / 1e4;
+  return valores;
+}
+
+async function buscarEuro() {
+  const ano = new Date().getFullYear(), blocos = [];
+  for (let a = 2012; a <= ano; a += 9) blocos.push([a, Math.min(a + 8, ano)]); // séries diárias: até 10 anos por consulta
+  const partes = await Promise.all(blocos.map(async ([a, b]) => {
+    const res = await fetchTimeout(`https://api.bcb.gov.br/dados/serie/bcdata.sgs.21619/dados?formato=json&dataInicial=01/01/${a}&dataFinal=31/12/${b}`, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`Banco Central respondeu ${res.status}`);
+    return res.json();
+  }));
+  const dias = partes.flat().map(r => [r.data.split('/').reverse().join('-'), Number(String(r.valor).replace(',', '.'))]);
+  return { tipo: 'preco', valores: cotacaoMensal(dias), fonte: 'Banco Central — SGS 21619' };
+}
+
+async function buscarBitcoin() {
+  const de = Date.UTC(2013, 0, 1) / 1000, ate = Math.floor(Date.now() / 1000);
+  const res = await fetchTimeout(`https://api.mercadobitcoin.net/api/v4/candles?symbol=BTC-BRL&resolution=1d&from=${de}&to=${ate}`);
+  if (!res.ok) throw new Error(`Mercado Bitcoin respondeu ${res.status}`);
+  const { t, c } = await res.json();
+  if (!t?.length) throw new Error('Mercado Bitcoin não enviou cotações');
+  return { tipo: 'preco', valores: cotacaoMensal(t.map((s, i) => [new Date(s * 1000).toISOString().slice(0, 10), Number(c[i])])), fonte: 'Mercado Bitcoin' };
+}
+const COTACOES = { EUR: buscarEuro, BTC: buscarBitcoin };
 
 function parseCookies(res) {
   const list = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [res.headers.get('set-cookie') || ''];
@@ -141,6 +178,8 @@ async function atualizarIndices(chaves, existentes = {}, sindusconPorUf = {}) {
       if (key.startsWith('CUB:')) {
         const [, uf, proj, des] = key.split(':');
         serie = await buscarCUB(uf, proj, des, sindusconPorUf[uf]);
+      } else if (COTACOES[key]) {
+        serie = await COTACOES[key]();
       } else if (SGS[key]) {
         serie = await buscarBCB(key);
       } else return;
@@ -159,4 +198,4 @@ async function atualizarIndices(chaves, existentes = {}, sindusconPorUf = {}) {
   return { indices, erros };
 }
 
-module.exports = { atualizarIndices, listarSinduscons, buscarCUB, buscarBCB, parseEvolucao };
+module.exports = { atualizarIndices, listarSinduscons, buscarCUB, buscarBCB, buscarEuro, buscarBitcoin, cotacaoMensal, parseEvolucao };

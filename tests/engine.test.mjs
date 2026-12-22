@@ -200,3 +200,16 @@ test('comparação de versões', () => {
   assert.equal(E.versaoMaisNova('v0.5.9', '0.6.0'), false);
   assert.equal(E.versaoMaisNova('', '0.6.0'), false);
 });
+
+test('comparação com euro e bitcoin: compra no mês do pagamento e avalia no fim', () => {
+  const p = { ...E.novoImovel(), indiceObra: 'NENHUM', indicePosChaves: 'NENHUM', valorTotal: 3000, parcelas: [
+    { id: 'a', tipo: 'mensal', vencimento: '2026-01', valorBase: 1000, pago: { data: '2026-01-10', valor: 1000 } },
+    { id: 'b', tipo: 'mensal', vencimento: '2026-03', valorBase: 1000, pago: { data: '2026-03-10', valor: 1000 } }] };
+  const indices = { EUR: { tipo: 'preco', valores: { '2026-01': 5, '2026-02': 5, '2026-03': 4, '2026-04': 6 } }, BTC: { tipo: 'preco', valores: { '2026-02': 100, '2026-04': 200 } } };
+  const data = { settings: {}, indices, imoveis: [p] };
+  const a = E.analisar(p, E.criarContexto(data, { hojeData: '2026-04-15' }));
+  assert.ok(Math.abs(a.euro - (200 + 250) * 6) < 1e-6);
+  assert.equal(a.bitcoin, null); // não há cotação no primeiro pagamento
+  // meses futuros: sem projeção, vale a última cotação
+  assert.ok(Math.abs(E.analisar(p, E.criarContexto(data, { hojeData: '2027-04-15' })).euro - 2700) < 1e-6);
+});

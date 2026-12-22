@@ -269,3 +269,11 @@ code { color: var(--text); }
 .passos li { margin-bottom: 8px; line-height: 1.45; }
 .planilha-avisos { margin: 0 0 10px; padding-left: 18px; }
 .planilha-avisos:empty { display: none; }
+
+/* indicador de envio para a planilha, no menu */
+.planilha-ind { display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 10px; border: 0; background: none; font: inherit; font-size: 12px; line-height: 1.35; text-align: left; color: var(--sidebar-muted); cursor: pointer; border-radius: 6px; }
+.planilha-ind[hidden] { display: none; }
+.planilha-ind:hover { text-decoration: underline; }
+.planilha-ind .spin { flex: none; }
+.planilha-ind.ok { color: #7fd6a4; }
+.planilha-ind.err { color: #f3a3a3; }

@@ -86,6 +86,7 @@ function toast(msg) {
 let saveTimer = null;
 function salvar() {
   clearTimeout(saveTimer);
+  if (pl.status?.conectada) { pl.fase = 'salvando'; pintarPlanilha(); }
   saveTimer = setTimeout(() => {
     saveTimer = null;
     window.api.salvar(state.data).then(r => {
@@ -319,6 +320,7 @@ function renderSidebar() {
       item('Índices', () => go('indices'), v.tipo === 'indices'),
       item('Configurações', () => go('config'), v.tipo === 'config'),
       item('Enviar comentário', modalComentario, false),
+      indicadorPlanilha(),
       status),
   );
 }
@@ -995,6 +997,25 @@ function abaAnalise(p) {
   const av = { data: hojeISO(), valor: '', fonte: '' };
   const avs = [...(p.avaliacoes || [])].sort((x, y) => y.data.localeCompare(x.data));
 
+  // o mesmo dinheiro, nas mesmas datas, em outras aplicações
+  const comparar = [
+    [a.vendido ? 'Este imóvel' : 'Este imóvel (se vendesse)', a.recebidoLiquido, 'Depois de corretagem, saldo devedor e IR'],
+    ['CDI', a.cdiLiquido, 'Líquido de IR'],
+    ['Euro', a.euro, 'Sem descontar IR nem taxas'],
+    ['Bitcoin', a.bitcoin, 'Sem descontar IR nem taxas'],
+  ];
+  const cardComparar = h('div', { class: 'card comparar-ativos' },
+    h('h2', null, 'E se o mesmo dinheiro estivesse em…'),
+    h('p', { class: 'hint' }, `Cada pagamento aplicado no mês em que saiu do seu bolso. Euro e bitcoin usam a média do mês na compra e a última cotação no fim${futura ? '; como a venda é futura, a cotação de hoje é mantida' : ''}. Mostra o que já aconteceu, não o que vai acontecer.`),
+    h('div', { class: 'table-wrap' }, h('table', null,
+      h('thead', null, h('tr', null, h('th', null, 'Onde'), h('th', { class: 'num' }, 'Teria'), h('th', { class: 'num' }, 'Resultado'), h('th', { class: 'num' }, 'Sobre o investido'), h('th', { class: 'num' }, 'Diferença para o imóvel'), h('th', null, 'Observação'))),
+      h('tbody', null, comparar.map(([nome, valor, obs], i) => valor == null || !a.investido
+        ? h('tr', null, h('td', null, h('b', null, nome)), h('td', { class: 'muted', colspan: 5 }, a.investido ? 'Sem cotação para todo o período' : 'Registre pagamentos para comparar'))
+        : h('tr', null, h('td', null, h('b', null, nome)), h('td', { class: 'num' }, brl0(valor)),
+          h('td', { class: 'num ' + (valor >= a.investido ? 'pos' : 'neg') }, brl0(valor - a.investido)),
+          h('td', { class: 'num' }, pct(valor / a.investido - 1, 1)),
+          h('td', { class: 'num' }, i ? brl0(valor - a.recebidoLiquido) : '—'), h('td', { class: 'small muted' }, obs)))))));
+
   return [
     a.vendido ? h('div', { class: 'note' }, `Imóvel vendido em ${fmtData(p.venda.data)}. Os números abaixo são o resultado real do investimento.`) :
       h('div', { class: 'note' }, `Simulação: "se eu vendesse ${futura ? `em ${fmtData(a.fim)}` : 'hoje'}" (base: ${a.origemValor}).${futura ? ' Considera pagas, pelo valor previsto, as parcelas que vencem até lá.' : ''} Cadastre avaliações de mercado ou simule um valor abaixo para ficar mais realista.`),
@@ -1008,11 +1029,13 @@ function abaAnalise(p) {
     ),
     h('div', { class: 'grid grid-2' },
       h('div', { class: 'card' },
-        h('h2', null, 'Investido acumulado × mesmo valor aplicado no CDI'),
-        h('p', { class: 'hint' }, 'Cada pagamento aplicado no CDI na data em que saiu do seu bolso (valor bruto, antes do IR)'),
+        h('h2', null, 'Investido acumulado × mesmo valor em outras aplicações'),
+        h('p', { class: 'hint' }, 'Cada pagamento aplicado no mês em que saiu do seu bolso (valores brutos, antes do IR)'),
         a.serie.length ? graficoLinhas(labels, [
           { nome: 'Investido acumulado', cor: COR_GRAFICO.s[0], dados: a.serie.map(s => s.investido) },
-          { nome: 'Equivalente no CDI', cor: COR_GRAFICO.s[1], dados: a.serie.map(s => s.cdi) },
+          { nome: 'CDI', cor: COR_GRAFICO.s[1], dados: a.serie.map(s => s.cdi) },
+          ...(a.euro != null ? [{ nome: 'Euro', cor: COR_GRAFICO.s[4], dados: a.serie.map(s => s.eur) }] : []),
+          ...(a.bitcoin != null ? [{ nome: 'Bitcoin', cor: COR_GRAFICO.s[3], dados: a.serie.map(s => s.btc) }] : []),
         ], { pontoFinal: { nome: a.vendido ? 'Recebido na venda (líquido)' : 'Receberia (líquido)', cor: COR_GRAFICO.s[2], valor: a.recebidoLiquido } }) :
           h('p', { class: 'muted' }, 'Registre pagamentos para ver a evolução.')),
       h('div', { class: 'card' },
@@ -1035,6 +1058,7 @@ function abaAnalise(p) {
             field('Vender por (R$)', inMoney(p.simulacao, 'valor', { allowEmpty: true, placeholder: 'usar avaliação' })),
             field('Corretagem (%)', inNum(p.simulacao, 'corretagemPct', { step: 0.5, min: 0, placeholder: `${st.corretagemPct} (padrão)` })),
             camposIsencao(p.simulacao, true))) : null)),
+    cardComparar,
     cardIR(a),
     h('div', { class: 'grid grid-2' },
       h('div', { class: 'card' },
@@ -1166,10 +1190,10 @@ function viewIndices() {
   const chaves = [...new Set([...E.indicesNecessarios(d), ...Object.keys(d.indices)])];
   const sel = state.idxSel && chaves.includes(state.idxSel) ? state.idxSel : chaves[0];
   const serie = d.indices[sel];
-  const manual = { key: sel, mes: E.addMonths(E.ym(), -1), valor: '' };
+  const manual = { key: E.ATIVOS[sel] ? chaves[0] : sel, mes: E.addMonths(E.ym(), -1), valor: '' };
   const c = ctx();
   return [
-    pageHead('Índices', 'Atualizados automaticamente ao abrir o app (Banco Central e CBIC)', [
+    pageHead('Índices', 'Atualizados automaticamente ao abrir o app (Banco Central, CBIC e Mercado Bitcoin)', [
       h('button', { class: 'btn primary', disabled: state.idx.carregando, onclick: () => atualizarIndices({ forcar: true }) }, state.idx.carregando ? [h('span', { class: 'spin' }), ' Atualizando…'] : 'Atualizar agora')]),
     h('div', { class: 'page-body' },
       h('div', { class: 'table-wrap', style: { marginBottom: '16px' } }, h('table', null,
@@ -1183,9 +1207,9 @@ function viewIndices() {
             h('td', null, h('b', null, E.nomeIndice(k))),
             h('td', { class: 'muted small' }, s?.fonte || (k.startsWith('CUB:') && !E.UFS_CUB_CBIC.includes(k.split(':')[1]) ? 'Manual (não disponível na CBIC)' : '—')),
             h('td', null, last ? E.fmtMes(last) : '—'),
-            h('td', { class: 'num' }, last ? (s.tipo === 'nivel' ? `R$ ${num(s.valores[last])}/m²` : `${num(s.valores[last])}%`) : '—'),
+            h('td', { class: 'num' }, last ? (s.tipo === 'nivel' ? `R$ ${num(s.valores[last])}/m²` : s.tipo === 'preco' ? brl(s.valores[last]) : `${num(s.valores[last])}%`) : '—'),
             h('td', { class: 'num' }, pct(var12(s), 2)),
-            h('td', { class: 'num muted' }, s?.tipo === 'taxa' ? '—' : pct(c.get(k).taxa, 3)),
+            h('td', { class: 'num muted' }, s?.tipo === 'taxa' || E.ATIVOS[k] ? '—' : pct(c.get(k).taxa, 3)),
             h('td', { class: 'small ' + (erro ? 'neg' : 'muted') }, erro ? `Erro: ${erro}` : (s?.atualizadoEm ? new Date(s.atualizadoEm).toLocaleString('pt-BR') : 'manual')),
             h('td', { class: 'num' }, h('button', { class: 'btn sm ghost', onclick: () => { state.idxSel = k; render(); } }, 'Ver')));
         })))),
@@ -1193,19 +1217,20 @@ function viewIndices() {
         h('div', { class: 'card' },
           h('h2', null, `Histórico — ${E.nomeIndice(sel)}`),
           serie ? h('div', { class: 'table-wrap tall', style: { marginTop: '10px' } }, h('table', null,
-            h('thead', null, h('tr', null, h('th', null, 'Mês'), h('th', { class: 'num' }, serie.tipo === 'nivel' ? 'R$/m²' : 'Variação'), h('th', { class: 'num' }, 'Var. mês'), h('th', null, ''))),
+            h('thead', null, h('tr', null, h('th', null, 'Mês'), h('th', { class: 'num' }, serie.tipo === 'nivel' ? 'R$/m²' : serie.tipo === 'preco' ? 'R$ (média do mês)' : 'Variação'), h('th', { class: 'num' }, 'Var. mês'), h('th', null, ''))),
             h('tbody', null, Object.keys(serie.valores).sort().reverse().slice(0, 60).map(m => {
               const v = serie.valores[m];
               const ant = serie.valores[E.addMonths(m, -1)];
-              const vm = serie.tipo === 'nivel' ? (ant ? v / ant - 1 : null) : serie.tipo === 'taxa' ? null : v / 100;
-              return h('tr', null, h('td', null, E.fmtMes(m)), h('td', { class: 'num' }, serie.tipo === 'nivel' ? num(v) : `${num(v)}%`), h('td', { class: 'num muted' }, pct(vm)),
+              const preco = serie.tipo === 'nivel' || serie.tipo === 'preco';
+              const vm = preco ? (ant ? v / ant - 1 : null) : serie.tipo === 'taxa' ? null : v / 100;
+              return h('tr', null, h('td', null, E.fmtMes(m)), h('td', { class: 'num' }, preco ? num(v) : `${num(v)}%`), h('td', { class: 'num muted' }, pct(vm)),
                 h('td', { class: 'small muted' }, serie.manuais?.[m] != null ? 'manual' : ''));
             })))) : h('p', { class: 'muted' }, 'Sem dados ainda.')),
         h('div', { class: 'card' },
           h('h2', null, 'Entrada manual'),
           h('p', { class: 'hint' }, 'Use para estados sem CUB na CBIC (SP, RS, MS, AL, AP, TO) ou para corrigir um valor. Valores manuais têm prioridade sobre os baixados.'),
           h('div', { class: 'form' },
-            field('Índice', inSelect(manual, 'key', chaves.map(k => [k, E.nomeIndice(k)]), { rerender: false })),
+            field('Índice', inSelect(manual, 'key', chaves.filter(k => !E.ATIVOS[k]).map(k => [k, E.nomeIndice(k)]), { rerender: false })),
             field('Mês', inMonth(manual, 'mes', { rerender: false })),
             field('Valor', inText(manual, 'valor', { rerender: false, placeholder: 'CUB em R$/m² ou variação em %' }))),
           h('div', { class: 'actions', style: { marginTop: '12px' } },
@@ -1222,16 +1247,17 @@ function viewIndices() {
               for (const m of Object.keys(serie.manuais)) delete serie.valores[m];
               serie.manuais = {}; commit(); atualizarIndices({ chaves: [sel], forcar: true });
             }, 'Remover') }, 'Remover valores manuais') : null),
-          h('p', { class: 'small muted', style: { marginTop: '14px' } }, 'Fontes: CUB/m² — portal CBIC (cub.org.br), relatório "Evolução dos custos dos projetos-padrão". INCC-DI, INCC-M, IPCA, IGP-M, CDI, TR e juros imobiliários — Banco Central, API SGS.'))),
+          h('p', { class: 'small muted', style: { marginTop: '14px' } }, 'Fontes: CUB/m² — portal CBIC (cub.org.br), relatório "Evolução dos custos dos projetos-padrão". INCC-DI, INCC-M, IPCA, IGP-M, CDI, TR, juros imobiliários e euro (venda) — Banco Central, API SGS. Bitcoin — Mercado Bitcoin, preço em reais. No mês atual, euro e bitcoin mostram a última cotação.'))),
     ),
   ];
 }
 
 // ================= PLANILHA DO GOOGLE =================
-const pl = { status: null, enviando: false, pendente: false, timer: null, avisos: [] };
+const pl = { status: null, fase: '', enviando: false, pendente: false, timer: null, avisos: [] };
 /** Espera alguns segundos sem edições antes de enviar, para não mandar cada tecla. */
 function agendarPlanilha() {
   if (!pl.status?.conectada) return;
+  pl.fase = 'aguardando'; pintarPlanilha();
   clearTimeout(pl.timer);
   pl.timer = setTimeout(() => enviarPlanilha(), 6000);
 }
@@ -1239,7 +1265,7 @@ async function enviarPlanilha({ forcar = false } = {}) {
   if (!pl.status?.conectada) return null;
   if (pl.enviando) { pl.pendente = true; return null; }
   clearTimeout(pl.timer);
-  pl.enviando = true; pintarPlanilha();
+  pl.fase = ''; pl.enviando = true; pintarPlanilha();
   const erroAntes = pl.status.ultimoErro;
   let r;
   try {
@@ -1260,7 +1286,23 @@ function textoPlanilha() {
   if (s.ultimoErro) return `Último envio falhou: ${s.ultimoErro} O app tenta de novo na próxima alteração e ao abrir.`;
   return s.ultimoEnvio ? `Planilha atualizada em ${new Date(s.ultimoEnvio).toLocaleString('pt-BR')}.` : 'Conectada, ainda sem envio.';
 }
+/** Linha no menu, abaixo de "Enviar comentário": só aparece com a planilha conectada. */
+function indicadorPlanilha() {
+  const s = pl.status;
+  if (!s?.conectada) return h('button', { class: 'planilha-ind', hidden: true });
+  const quando = () => {
+    const d = new Date(s.ultimoEnvio), hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    return d.toDateString() === new Date().toDateString() ? `às ${hora}` : `em ${d.toLocaleDateString('pt-BR')}, ${hora}`;
+  };
+  const [cls, icone, texto] = pl.enviando ? ['', h('span', { class: 'spin' }), 'Enviando para a planilha…']
+    : pl.fase === 'salvando' ? ['', h('span', { class: 'spin' }), 'Salvando…']
+    : pl.fase === 'aguardando' ? ['', h('span', { class: 'spin' }), 'Salvo no PC, enviando à planilha…']
+    : s.ultimoErro ? ['err', '⚠', 'Salvo no PC, mas a planilha falhou']
+    : s.ultimoEnvio ? ['ok', '✓', `Planilha salva ${quando()}`] : ['', '•', 'Planilha conectada'];
+  return h('button', { class: `planilha-ind ${cls}`, title: textoPlanilha(), 'aria-live': 'polite', onclick: () => go('config') }, icone, h('span', null, texto));
+}
 function pintarPlanilha() {
+  document.querySelector('.planilha-ind')?.replaceWith(indicadorPlanilha());
   const el = document.querySelector('.planilha-status');
   if (!el) return;
   el.className = 'small planilha-status ' + (pl.status?.ultimoErro && !pl.enviando ? 'neg' : 'muted');
@@ -1272,6 +1314,10 @@ function modalPlanilha() {
   const passo = (...t) => h('li', null, ...t);
   abrirModal('Conectar planilha do Google', h('div', null,
     h('ol', { class: 'passos' },
+      passo('Se ainda não tem a planilha: ', h('button', { class: 'btn sm', onclick: async () => {
+        const { repositorio } = await window.api.info();
+        window.api.abrirGitHub(`https://github.com/${repositorio}/raw/main/planilha/Do-Contrato-a-Chave.xlsx`).catch(e => toast(msgErro(e)));
+      } }, 'Baixar planilha modelo'), ' Suba o arquivo no seu Google Drive e use ', h('b', null, 'Arquivo → Salvar como Planilhas Google'), '.'),
       passo('Clique em ', h('b', null, 'Copiar código'), '. ', h('button', { class: 'btn sm', onclick: () => window.api.planilha.copiarCodigo().then(() => toast('Código copiado')).catch(e => toast(msgErro(e))) }, 'Copiar código')),
       passo('Na planilha, abra ', h('b', null, 'Extensões → Apps Script'), ', apague o que estiver lá, cole o código e salve (Ctrl+S).'),
       passo('Clique em ', h('b', null, 'Implantar → Nova implantação'), '. Na engrenagem, escolha ', h('b', null, 'App da Web'), '.'),
@@ -1298,7 +1344,7 @@ function cardPlanilha() {
     h('div', { class: 'actions' }, on ? [
       h('button', { class: 'btn primary', onclick: () => enviarPlanilha({ forcar: true }).then(r => r?.ok && toast('Planilha atualizada')) }, 'Enviar agora'),
       pl.status.link ? h('button', { class: 'btn', onclick: () => window.api.planilha.abrir() }, 'Abrir planilha') : null,
-      h('button', { class: 'btn', onclick: () => confirmar('Parar de enviar os dados para a planilha? O que já está nela continua lá.', async () => { pl.status = await window.api.planilha.desconectar(); pl.avisos = []; render(); }, 'Desconectar') }, 'Desconectar'),
+      h('button', { class: 'btn', onclick: () => confirmar('Parar de enviar os dados para a planilha? O que já está nela continua lá.', async () => { clearTimeout(pl.timer); pl.status = await window.api.planilha.desconectar(); pl.avisos = []; pl.fase = ''; render(); }, 'Desconectar') }, 'Desconectar'),
     ] : h('button', { class: 'btn primary', onclick: modalPlanilha }, 'Conectar planilha…')));
 }
 
@@ -1475,7 +1521,7 @@ function render() {
   state.data = await window.api.carregar();
   window.api.tema(state.data.settings.tema || 'sistema');
   render();
-  pl.status = await window.api.planilha.status();
+  pl.status = await window.api.planilha.status(); pintarPlanilha();
   await atualizarIndices();
   enviarPlanilha(); // manda o que ficou pendente quando o app foi fechado (se nada mudou, não envia)
   verificarNotificacao();

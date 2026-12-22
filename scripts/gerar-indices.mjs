@@ -9,17 +9,18 @@
 // Valores são "níveis": a planilha só usa a razão entre dois meses, então a escala não importa.
 //   índices em % (INCC, IPCA, IGP-M, CDI, TR): produto acumulado desde jan/2012, × 1.000.000
 //   CUB: valor em centavos de R$/m²
+//   EUR e BTC: preço em R$ × 10.000 (média do mês; no mês atual, a última cotação)
 import { createRequire } from 'module';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
 const require = createRequire(import.meta.url);
-const { buscarBCB, buscarCUB } = require('../src/main/indices.js');
+const { buscarBCB, buscarCUB, buscarEuro, buscarBitcoin } = require('../src/main/indices.js');
 
 const UFS_CUB = ['AC', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MG', 'PR', 'PB', 'PA', 'PE', 'PI', 'RN', 'RJ', 'RO', 'RR', 'SC', 'SE'];
 const BCB = { INCC_DI: 'INCC-DI', INCC_M: 'INCC-M', IPCA: 'IPCA', IGPM: 'IGPM', CDI: 'CDI', TR: 'TR' };
-const COLUNAS = [...Object.keys(BCB), ...UFS_CUB.map(uf => `CUB_${uf}`)];
+const COLUNAS = [...Object.keys(BCB), ...UFS_CUB.map(uf => `CUB_${uf}`), 'EUR', 'BTC'];
 const INICIO = '2012-01';
 const ARQ = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'indices', 'indices.csv');
 
@@ -56,6 +57,10 @@ const falhas = [];
 
 for (const [col, chave] of Object.entries(BCB)) {
   try { colunas[col] = niveisDePercentual((await buscarBCB(chave, '01/01/2012')).valores); }
+  catch (e) { falhas.push(`${col}: ${e.message}`); if (anterior[col]) colunas[col] = anterior[col]; }
+}
+for (const [col, buscar] of [['EUR', buscarEuro], ['BTC', buscarBitcoin]]) {
+  try { colunas[col] = Object.fromEntries(Object.entries((await buscar()).valores).filter(([m]) => m >= INICIO).map(([m, v]) => [m, Math.round(v * 1e4)])); }
   catch (e) { falhas.push(`${col}: ${e.message}`); if (anterior[col]) colunas[col] = anterior[col]; }
 }
 for (const uf of UFS_CUB) { // um estado de cada vez: o site da CBIC é lento

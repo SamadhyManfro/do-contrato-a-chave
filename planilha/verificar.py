@@ -55,6 +55,9 @@ print('--- Análise')
 for r in range(11, 38):
     if wb['Análise'][f'A{r}'].value:
         print(f'  {wb["Análise"][f"A{r}"].value}: {wb["Análise"][f"B{r}"].value}')
+print('--- Comparação')
+for r in range(5, 9):
+    print('  ', [v('Comparação', c + str(r)) for c in 'ABCDE'])
 print('--- Financiamento')
 for r in range(4, 13):
     print(f'  {v("Financiamento", f"D{r}")}: SAC={v("Financiamento", f"E{r}")} Price={v("Financiamento", f"F{r}")}')

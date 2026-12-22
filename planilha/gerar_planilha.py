@@ -156,7 +156,7 @@ textos = [
     ('Colunas ocultas nas abas Parcelas, Custos e Imóveis guardam cálculos intermediários.', None),
     ('', None),
     ('Índices (atualização automática)', f_negrito),
-    ('A aba Índices importa todo dia, do projeto no GitHub, o CUB/m² R8-N de cada estado (CBIC) e INCC-DI, INCC-M, IPCA, IGP-M, CDI e TR (Banco Central).', None),
+    ('A aba Índices importa todo dia, do projeto no GitHub, o CUB/m² R8-N de cada estado (CBIC) e INCC-DI, INCC-M, IPCA, IGP-M, CDI, TR e euro (Banco Central), e bitcoin (Mercado Bitcoin).', None),
     ('Na primeira vez, o Google pode pedir para "Permitir acesso" a dados externos: clique em Permitir.', None),
     ('SP, RS, MS, AL, TO, RO, SE e AP não têm o CUB R8-N no site da CBIC: digite os valores mensais (R$/m²) na aba Índices manuais.', None),
     ('Meses sem índice publicado são projetados pela média dos últimos 12 meses (ou taxa fixa, na aba Configurações), com cenários otimista/base/pessimista.', None),
@@ -613,6 +613,63 @@ wa['K52'] = '=J51'
 for col in 'EFHIJKL':
     wa.column_dimensions[col].hidden = True
 
+# ================= Comparação =================
+wco = wb.create_sheet('Comparação')
+wco.sheet_view.showGridLines = False
+wco['A1'] = 'E se o mesmo dinheiro estivesse em…'
+wco['A1'].font = f_titulo
+wco['A2'] = '="Imóvel: "&Análise!B3&" (troque na aba Análise)"'
+wco['A2'].font = f_sub
+N_COMP = 240                       # 20 anos de meses
+C0, CF = 14, 14 + N_COMP - 1
+cabecalho(wco, 4, ['Onde', 'Teria (R$)', 'Resultado (R$)', 'Sobre o investido', 'Diferença para o imóvel (R$)', 'Observação'], [30, 20, 20, 20, 28, 46])
+fim_col = lambda col: f'IFERROR(INDEX({col}{C0}:{col}{CF},Análise!$F$5-$H${C0}+1),"")'
+for i, (nome, formula, obs) in enumerate([
+    ('Este imóvel', '=Análise!B17', 'Depois de corretagem, saldo devedor e IR'),
+    ('CDI', '=Análise!B25', 'Líquido de IR'),
+    ('Euro', '=' + fim_col('F'), 'Sem descontar IR nem taxas'),
+    ('Bitcoin', '=' + fim_col('G'), 'Sem descontar IR nem taxas'),
+]):
+    r = 5 + i
+    vals = [nome, formula, f'=IF(B{r}="","sem cotação",B{r}-Análise!$B$20)', f'=IF(OR(B{r}="",Análise!$B$20=0),"",B{r}/Análise!$B$20-1)',
+            f'=IF(B{r}="","",B{r}-$B$5)' if i else None, obs]
+    for col, (v, fmt) in enumerate(zip(vals, [None, BRL, BRL, PCT, BRL, None]), start=1):
+        wco.cell(row=r, column=col, value=v)
+        estilo(wco.cell(row=r, column=col), fmt, fill_calc, f_negrito if col == 1 else f_normal)
+wco['A10'] = 'Cada pagamento "compra" a moeda pela cotação média do mês em que foi feito; o total é avaliado pela última cotação. Mostra o que já aconteceu, não o que vai acontecer.'
+wco['A10'].font = f_sub
+wco.merge_cells('A10:F10')
+quebrar(wco, 'A10:A10')
+wco.row_dimensions[10].height = 30
+wco['A12'] = 'Mês a mês'
+wco['A12'].font = Font(name=FONTE, size=12, bold=True, color=AZUL)
+for i, t in enumerate(['Mês', 'Pago no mês', 'Euro (R$)', 'Bitcoin (R$)', 'Total pago', 'Valeria em euro', 'Valeria em bitcoin', 'n', 'unid. euro', 'unid. bitcoin'], start=1):
+    c = wco.cell(row=13, column=i, value=t)
+    c.font, c.fill, c.border = f_cab, fill_cab, borda
+wco.column_dimensions['G'].width = 20
+for r in range(C0, CF + 1):
+    ant = r - 1
+    def preco(chave, col):          # mês sem cotação ainda: repete a anterior
+        busca = f"INDEX('Índices'!$A$4:$AZ$700,$H{r}-{N0 - 1},MATCH(\"{chave}\",'Índices'!$A$1:$AZ$1,0))"
+        antes = '""' if r == C0 else f'{col}{ant}'
+        return f'=IF($H{r}="","",IFERROR(IF(N({busca})>0,{busca}/10000,{antes}),{antes}))'
+    f = {
+        'H': f'=IF(OR(Análise!$F$4>=99999,Análise!$F$4=0),"",{n_de("Análise!$F$4")})' if r == C0 else f'=IF(H{ant}="","",IF(H{ant}>=Análise!$F$5,"",H{ant}+1))',
+        'A': f'=IF(H{r}="","",DATE(INT(H{r}/12),MOD(H{r},12)+1,1))',
+        'B': f'=IF(H{r}="","",-SUMIFS({P("AM")},{P("AJ")},H{r})+SUMIFS({C("E")},{C("A")},Análise!$B$3,{C("B")},">="&A{r},{C("B")},"<"&EDATE(A{r},1)))',
+        'C': preco('EUR', 'C'), 'D': preco('BTC', 'D'),
+        'E': f'=IF(H{r}="","",B{r}+' + ('0' if r == C0 else f'N(E{ant})') + ')',
+        # sem cotação no primeiro mês não há como comparar: fica vazio até o fim
+        'I': f'=IF(OR(H{r}="",C{r}="",C${C0}=""),"",B{r}/C{r}+' + ('0' if r == C0 else f'N(I{ant})') + ')',
+        'J': f'=IF(OR(H{r}="",D{r}="",D${C0}=""),"",B{r}/D{r}+' + ('0' if r == C0 else f'N(J{ant})') + ')',
+        'F': f'=IF(I{r}="","",I{r}*C{r})', 'G': f'=IF(J{r}="","",J{r}*D{r})',
+    }
+    for col, formula in f.items():
+        wco[f'{col}{r}'] = formula
+        estilo(wco[f'{col}{r}'], MES if col == 'A' else ('0' if col == 'H' else ('0.00000000' if col in 'IJ' else BRL)), fill_calc)
+for col in 'HIJ':
+    wco.column_dimensions[col].hidden = True
+
 # ================= Previsão =================
 wpv = wb.create_sheet('Previsão', 3)
 wpv.sheet_view.showGridLines = False
@@ -836,7 +893,7 @@ wpa.conditional_formatting.add(f'E{lin_v + 1}:E{lin_v + 15}', CellIsRule(operato
 wpa.conditional_formatting.add(f'H9:H{8 + N_IMOVEIS}', FormulaRule(formula=['AND(H9<>"",H9<>"Em dia",H9<>"Vendido")'], font=Font(color='C62F30', bold=True)))
 
 # ordem das abas
-ordem = ['Painel', 'Imóveis', 'Parcelas', 'Previsão', 'Custos', 'Análise', 'Financiamento', 'Configurações', 'Índices', 'Índices manuais', 'Níveis', 'Como usar', 'Listas']
+ordem = ['Painel', 'Imóveis', 'Parcelas', 'Previsão', 'Custos', 'Análise', 'Comparação', 'Financiamento', 'Configurações', 'Índices', 'Índices manuais', 'Níveis', 'Como usar', 'Listas']
 wb._sheets = [wb[n] for n in ordem]
 wb['Análise'].title = 'Análise'
 for nome in ['Índices', 'Níveis']:

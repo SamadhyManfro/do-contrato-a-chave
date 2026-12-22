@@ -278,6 +278,8 @@ function rodarSmoke(win) {
       await set('Isenção', 'reinvestimento'); await wait(200);
       log.push(`IR: sem isenção=${ir1} com reinvestimento=${await ir()}`);
       await shot('12-ir');
+      log.push('COMPARAR: ' + await js(`[...document.querySelectorAll('.comparar-ativos tbody tr')].map(t => [...t.children].slice(0, 5).map(x => x.textContent).join(' ')).join(' | ')`));
+      await js(`document.querySelector('.comparar-ativos').scrollIntoView({ block: 'center' })`); await shot('12b-comparar');
       await js(`document.querySelector('.ir-total').scrollIntoView({ block: 'center' })`); await shot('13-ir-detalhe');
       await clicar('Previsão', '.tab'); await wait(200);
       await js(`(() => { const s = document.querySelector('.card select'); s.value = '999'; s.dispatchEvent(new Event('change')); })()`); await wait(200);
@@ -338,10 +340,11 @@ function rodarSmoke(win) {
         await js(`document.querySelector('dialog input').value = ${JSON.stringify(process.env.SMOKE_PLANILHA)}`);
         await shot('31-planilha-modal');
         await clicar('Conectar e enviar', 'dialog button'); await wait(1500);
-        log.push('PLANILHA conectada: ' + await texto());
+        const ind = () => js(`document.querySelector('.planilha-ind').textContent`);
+        log.push('PLANILHA conectada: ' + await texto() + ' | menu: ' + await ind());
         await js(`document.querySelector('.planilha-status').scrollIntoView({ block: 'center' })`); await shot('32-planilha-config');
         await clicar('Exemplo'); await clicar('Contrato', '.tab'); await wait(200);
-        await set('Construtora', 'Construtora Editada'); await wait(9000); // envio automático depois de editar
+        await set('Construtora', 'Construtora Editada'); await wait(120); const i1 = await ind(); await wait(600); const i2 = await ind(); await shot('33-indicador'); await wait(8000); log.push(`INDICADOR: ${i1} > ${i2} > ${await ind()}`); // envio automático depois de editar
         await clicar('Configurações'); await wait(500);
         log.push('PLANILHA depois de editar: ' + await texto());
       }

@@ -34,7 +34,9 @@ Os índices chegam pela fórmula `IMPORTDATA`, lendo [`indices/indices.csv`](ind
 Para regerar a planilha: `python planilha/gerar_planilha.py` (e `--teste` + `python planilha/verificar.py` para conferir as fórmulas no LibreOffice).
 
 ### Ligar o app à planilha
-Em **Configurações → Planilha do Google**, o app envia sozinho tudo o que você edita para a sua planilha (só de ida). Ele gera um código com uma chave secreta, que você cola em **Extensões → Apps Script** e publica como **App da Web** (executar como: Eu; acesso: Qualquer pessoa). A planilha pode ficar **Restrita**. O código só alcança a planilha onde foi colado, e o endereço e a chave ficam em `planilha.json`, fora dos backups e do repositório.
+Em **Configurações → Planilha do Google**, o app envia sozinho tudo o que você edita para a sua planilha (só de ida). Ele gera um código com uma chave secreta, que você cola em **Extensões → Apps Script** e publica como **App da Web** (executar como: Eu; acesso: Qualquer pessoa). A planilha pode ficar **Restrita**. O código só alcança a planilha onde foi colado, e o endereço e a chave ficam em `planilha.json`, na pasta de dados, fora dos backups e do repositório.
+
+Cada pessoa usa a própria planilha: baixa o modelo deste repositório, sobe no Google Drive dela e recebe do app uma chave só dela. **Não passe adiante a sua pasta de dados** (`Do Contrato a Chave - dados`): ela tem os seus imóveis e a sua chave. Para indicar o app, mande o link dos Releases.
 
 ## O que faz
 - **Imóveis**: contrato, valor total, construtora, UF.
@@ -43,12 +45,13 @@ Em **Configurações → Planilha do Google**, o app envia sozinho tudo o que vo
 - **Previsão**: valores dos próximos meses com índice projetado (média de 12 meses ou taxa fixa), em três cenários (otimista / base / pessimista).
 - **Financiamento nas chaves**: compara SAC e Price (juros, TR, seguros, CET, renda, amortização extra) e pode incluir as parcelas do banco no plano.
 - **Custos extras**: ITBI, escritura, registro, condomínio, IPTU etc.
-- **Análise**: lucro, ROI, TIR (XIRR), comparação com o mesmo dinheiro aplicado no CDI (bruto e líquido de IR), avaliações de mercado, simulação e registro de venda.
+- **Análise**: lucro, ROI, TIR (XIRR), comparação com o mesmo dinheiro no CDI (bruto e líquido de IR), em euro e em bitcoin, avaliações de mercado, simulação e registro de venda.
 - **Imposto de Renda na venda**: estimativa com alíquotas progressivas, fator de redução por tempo e isenções (único imóvel até R$ 440 mil; reinvestimento em 180 dias).
 - **Calendário e alertas**: vencimentos do mês, notificação do Windows (com o app aberto) e exportação .ics para Google Agenda/Outlook.
 - **Documentos**: cópias de contratos, boletos e comprovantes, ligadas ao imóvel ou à parcela (pasta `anexos`).
 - **Índices**: buscados ao abrir o app (a cada 12 h) e editáveis manualmente.
   - Banco Central, API SGS: INCC-DI 192, INCC-M 7456, IPCA 433, IGP-M 189, CDI 4391, TR 7811, juros médios do crédito imobiliário 20774.
+  - Euro: Banco Central, SGS 21619 (venda). Bitcoin: API pública do Mercado Bitcoin, em reais. Só para comparação: média do mês e, no mês atual, a última cotação.
   - CBIC (cub.org.br): PDF "Evolução dos custos dos projetos-padrão". Não cobre SP, RS, MS, AL, AP e TO, que precisam de entrada manual.
 
 ## Dados
