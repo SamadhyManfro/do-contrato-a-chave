@@ -1447,7 +1447,7 @@ function viewConfig() {
   const modo = h('span');
   window.api.info().then(i => {
     caminho.textContent = i.arquivo;
-    if (i.portatil) modo.textContent = i.modoPasta ? `Versão em pasta: os dados ficam na pasta "${i.pastaDados}", dentro da pasta do programa. Para atualizar o app, copie os arquivos novos por cima sem apagar essa pasta. Se ela estiver no Google Drive, não abra o app em dois computadores ao mesmo tempo.` : `Versão portátil: os dados ficam na pasta "${i.pastaDados}", ao lado do programa. Se ela estiver no Google Drive, não abra o app em dois computadores ao mesmo tempo.`;
+    if (i.portatil) modo.textContent = i.dadosFora ? `Os dados ficam em "${i.dadosFora}", a mesma pasta usada pela outra cópia do app neste computador. Não apague essa pasta.` : i.modoPasta ? `Versão em pasta: os dados ficam na pasta "${i.pastaDados}", dentro da pasta do programa. Para atualizar o app, copie os arquivos novos por cima sem apagar essa pasta. Se ela estiver no Google Drive, não abra o app em dois computadores ao mesmo tempo.` : `Versão portátil: os dados ficam na pasta "${i.pastaDados}", ao lado do programa. Se ela estiver no Google Drive, não abra o app em dois computadores ao mesmo tempo.`;
   });
   const bn = st.backupNuvem ||= { ativo: false, pasta: '', manter: 30 };
   const statusBn = h('p', { class: 'small backup-status' }, bn.pasta ? 'Verificando…' : 'Nenhuma pasta escolhida.');

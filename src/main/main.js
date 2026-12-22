@@ -5,6 +5,7 @@ const os = require('os');
 const { randomUUID } = require('crypto');
 const { atualizarIndices, listarSinduscons } = require('./indices');
 const criarLigacaoPlanilha = require('./planilha');
+const { escolherPasta, temDados } = require('./pastas');
 
 // Modo de teste automático: SMOKE_DIR=<pasta> usa dados temporários e salva capturas de tela
 app.commandLine.appendSwitch('lang', 'pt-BR'); // campos de data/mês em português
@@ -21,12 +22,15 @@ const PASTA_APP = app.isPackaged ? path.dirname(process.execPath) : null;
 const MODO_PASTA = !PORTATIL_DIR && !!PASTA_APP && fs.existsSync(path.join(PASTA_APP, 'portatil.txt'));
 const PORTATIL = !!PORTATIL_DIR || MODO_PASTA;
 const PASTA_LOCAL = app.getPath('userData');
-// pasta ao lado do .exe (a de nome antigo continua valendo se já existir)
-const pastaPortatil = (base) => {
-  const antiga = path.join(base, 'Meus Imoveis - dados');
-  return fs.existsSync(antiga) ? antiga : path.join(base, 'Do Contrato a Chave - dados');
-};
-const DATA_DIR = PORTATIL_DIR ? pastaPortatil(PORTATIL_DIR) : MODO_PASTA ? pastaPortatil(PASTA_APP) : PASTA_LOCAL;
+// As duas versões portáteis abrem os mesmos dados; a última pasta usada fica anotada neste computador
+const ULTIMA_PASTA = path.join(PASTA_LOCAL, 'ultima-pasta.json');
+const lerUltimaPasta = () => { try { return JSON.parse(fs.readFileSync(ULTIMA_PASTA, 'utf8')).pasta; } catch { return null; } };
+const PASTA_PROGRAMA = PORTATIL_DIR || PASTA_APP;
+const DATA_DIR = PORTATIL ? escolherPasta(PASTA_PROGRAMA, lerUltimaPasta()) : PASTA_LOCAL;
+function anotarPasta() {
+  if (!PORTATIL || lerUltimaPasta() === DATA_DIR || !temDados(DATA_DIR)) return;
+  try { fs.mkdirSync(PASTA_LOCAL, { recursive: true }); fs.writeFileSync(ULTIMA_PASTA, JSON.stringify({ pasta: DATA_DIR })); } catch { /* só um atalho: sem ele o app funciona igual */ }
+}
 const LOCK_FILE = path.join(DATA_DIR, 'em-uso.json');
 const DATA_FILE = path.join(DATA_DIR, 'dados.json');
 const ANEXOS_DIR = path.join(DATA_DIR, 'anexos');
@@ -192,10 +196,10 @@ function criarJanela() {
     },
   });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  if (SMOKE_DIR) rodarSmoke(win);
+  if (SMOKE_DIR && !process.env.MEDIR_INICIO) rodarSmoke(win);
   // medição do tempo de abertura: MEDIR_INICIO=<arquivo> anota quando a tela terminou de carregar e fecha o app
   if (process.env.MEDIR_INICIO) win.webContents.once('did-finish-load', () => {
-    fs.appendFileSync(process.env.MEDIR_INICIO, `${Date.now()}\n`);
+    fs.appendFileSync(process.env.MEDIR_INICIO, `${Date.now()} ${DATA_DIR}\n`);
     setTimeout(() => app.quit(), 500);
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -385,7 +389,7 @@ ipcMain.handle('dados:carregar', () => carregar());
 ipcMain.handle('dados:salvar', (e, dados) => salvar(dados, BrowserWindow.fromWebContents(e.sender)));
 // usado ao fechar a janela, para não perder a última alteração
 ipcMain.on('dados:salvarSync', (_e, dados) => { try { salvar(dados); _e.returnValue = true; } catch { _e.returnValue = false; } });
-ipcMain.handle('dados:info', () => ({ arquivo: DATA_FILE, portatil: PORTATIL, modoPasta: MODO_PASTA, pastaDados: path.basename(DATA_DIR), versao: pkg.version, repositorio: repositorioGitHub(), sistema: `Windows ${os.release()}` }));
+ipcMain.handle('dados:info', () => ({ arquivo: DATA_FILE, portatil: PORTATIL, modoPasta: MODO_PASTA, pastaDados: path.basename(DATA_DIR), dadosFora: PORTATIL && path.dirname(DATA_DIR) !== PASTA_PROGRAMA ? DATA_DIR : null, versao: pkg.version, repositorio: repositorioGitHub(), sistema: `Windows ${os.release()}` }));
 
 // ---------- comentários: abrem uma Issue já preenchida no repositório do GitHub ----------
 // O app não guarda nenhuma senha: quem comenta envia com a própria conta do GitHub.
@@ -582,6 +586,7 @@ if (process.platform === 'win32') app.setAppUserModelId(process.execPath); // ne
 app.whenReady().then(() => {
   if (!verificarUsoEmOutroPC()) return app.quit();
   migrarDadosLocais();
+  anotarPasta();
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Arquivo', submenu: [{ role: 'quit', label: 'Sair' }] },
     { label: 'Editar', submenu: [{ role: 'undo', label: 'Desfazer' }, { role: 'redo', label: 'Refazer' }, { type: 'separator' }, { role: 'cut', label: 'Recortar' }, { role: 'copy', label: 'Copiar' }, { role: 'paste', label: 'Colar' }, { role: 'selectAll', label: 'Selecionar tudo' }] },
@@ -590,4 +595,4 @@ app.whenReady().then(() => {
   criarJanela();
 });
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', apagarLock);
+app.on('will-quit', () => { apagarLock(); anotarPasta(); });

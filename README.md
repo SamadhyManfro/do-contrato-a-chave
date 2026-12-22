@@ -12,6 +12,8 @@ Na página [Releases](https://github.com/SamadhyManfro/do-contrato-a-chave/relea
 
 **Pasta portátil:** descompacte o .zip numa pasta (pode ser dentro do Google Drive) e abra `Do Contrato à Chave.exe`. Os dados ficam em `Do Contrato a Chave - dados`, dentro da mesma pasta. Para atualizar, descompacte a versão nova por cima, sem apagar a pasta de dados.
 
+O arquivo único e a pasta portátil abrem **os mesmos dados**: se não houver dados ao lado do programa, ele procura nas duas pastas acima e depois na última pasta usada neste computador. Configurações mostra qual pasta está em uso.
+
 Na primeira vez, o Windows pode avisar "O Windows protegeu o computador", porque o app não tem assinatura digital paga: clique em **Mais informações → Executar assim mesmo**.
 
 **Não abra o app em dois computadores ao mesmo tempo** com a mesma pasta de dados: ele avisa se perceber que está aberto em outro computador, ou se o arquivo mudou durante o uso.
