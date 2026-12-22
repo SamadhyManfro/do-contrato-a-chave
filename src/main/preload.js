@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('api', {
   salvar: (dados) => ipcRenderer.invoke('dados:salvar', dados),
   caminho: () => ipcRenderer.invoke('dados:caminho'),
   info: () => ipcRenderer.invoke('dados:info'),
+  verificarAtualizacao: () => ipcRenderer.invoke('app:verificarAtualizacao'),
+  abrirGitHub: (url) => ipcRenderer.invoke('app:abrirGitHub', url),
   tema: (tema) => ipcRenderer.invoke('app:tema', tema),
   abrirComentario: (url) => ipcRenderer.invoke('comentario:abrir', url),
   salvarAgora: (dados) => ipcRenderer.sendSync('dados:salvarSync', dados),

@@ -191,3 +191,12 @@ test('financiar 100% das chaves remove a parcela e alerta como mensal', () => {
   near(E.saldoDevedor(p, ctx), 1000);
   assert.equal(E.alertas({ ...data, imoveis: [p] }, ctx).length, 0); // vence dia 31, aviso é de 7 dias
 });
+
+test('comparação de versões', () => {
+  assert.equal(E.versaoMaisNova('v0.7.0', '0.6.0'), true);
+  assert.equal(E.versaoMaisNova('v0.6.0', '0.6.0'), false);
+  assert.equal(E.versaoMaisNova('0.10.0', '0.9.9'), true); // número, não texto
+  assert.equal(E.versaoMaisNova('v1.0.0', '0.12.3'), true);
+  assert.equal(E.versaoMaisNova('v0.5.9', '0.6.0'), false);
+  assert.equal(E.versaoMaisNova('', '0.6.0'), false);
+});

@@ -482,6 +482,31 @@ function verificarNotificacao() {
   window.api.notificar('Vencimentos dos seus imóveis', corpo).catch(() => {});
 }
 
+// ================= ATUALIZAÇÕES =================
+async function verificarAtualizacao({ manual = false } = {}) {
+  const cfg = state.data.settings.atualizacoes ||= { avisar: true, ignorada: null, notificada: null };
+  if (!cfg.avisar && !manual) return;
+  const r = await window.api.verificarAtualizacao().catch(e => ({ erro: e.message }));
+  state.atualizacao = r;
+  const nova = r.ultima && E.versaoMaisNova(r.ultima, r.atual);
+  if (nova && cfg.notificada !== r.ultima) {
+    cfg.notificada = r.ultima; salvar();
+    window.api.notificar('Nova versão do Do Contrato à Chave', `A versão ${r.ultima} está disponível no GitHub (você usa a ${r.atual}).`).catch(() => {});
+  }
+  if (manual) toast(r.erro ? 'Não foi possível verificar: ' + r.erro : nova ? `Versão ${r.ultima} disponível` : 'Você já está na versão mais recente');
+  render();
+}
+
+function avisoVersao() {
+  const r = state.atualizacao, cfg = state.data.settings.atualizacoes || {};
+  if (!r?.ultima || !E.versaoMaisNova(r.ultima, r.atual) || cfg.ignorada === r.ultima || cfg.avisar === false) return null;
+  return h('div', { class: 'aviso-versao', role: 'status' },
+    h('span', null, h('b', null, `Nova versão ${r.ultima} disponível`), ` · você usa a ${r.atual}`),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn sm primary', onclick: () => window.api.abrirGitHub(r.url).catch(e => toast(e.message)) }, 'Ver novidades e baixar'),
+      h('button', { class: 'btn sm ghost', onclick: () => { cfg.ignorada = r.ultima; commit(); } }, 'Ignorar esta versão')));
+}
+
 // ================= COMENTÁRIOS =================
 const TIPOS_COMENTARIO = ['Sugestão', 'Problema', 'Dúvida', 'Elogio'];
 async function modalComentario() {
@@ -1201,6 +1226,22 @@ function viewIndices() {
 }
 
 // ================= CONFIGURAÇÕES =================
+function cardAtualizacoes() {
+  const cfg = state.data.settings.atualizacoes ||= { avisar: true, ignorada: null, notificada: null };
+  const r = state.atualizacao;
+  const status = !r ? 'Ainda não verificado.' : r.erro ? `Não foi possível verificar: ${r.erro}.`
+    : !r.ultima ? 'Nenhuma versão publicada no GitHub ainda.'
+    : E.versaoMaisNova(r.ultima, r.atual) ? `Versão ${r.ultima} disponível.` : `Você está na versão mais recente (${r.atual}).`;
+  return h('div', { class: 'card' },
+    h('h2', null, 'Atualizações'),
+    h('p', { class: 'hint' }, `Versão instalada: ${r?.atual || '—'}. O app consulta a página de versões do projeto no GitHub ao abrir e a cada 6 horas. Para atualizar a versão em pasta, descompacte a nova por cima, sem apagar a pasta de dados.`),
+    h('div', { class: 'inline' },
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.avisar !== false, onchange: (e) => { cfg.avisar = e.target.checked; if (e.target.checked) cfg.ignorada = null; commit(); } }), 'Avisar quando houver versão nova'),
+      h('button', { class: 'btn sm', onclick: () => verificarAtualizacao({ manual: true }) }, 'Verificar agora'),
+      r?.url && E.versaoMaisNova(r.ultima, r.atual) ? h('button', { class: 'btn sm primary', onclick: () => window.api.abrirGitHub(r.url) }, 'Abrir página da versão') : null),
+    h('p', { class: 'small muted', style: { marginTop: '8px' } }, status));
+}
+
 function viewConfig() {
   const st = state.data.settings;
   const pj = st.projecao;
@@ -1242,6 +1283,7 @@ function viewConfig() {
         h('div', { class: 'form', style: { marginTop: '12px' } },
           field('Tema', h('select', { onchange: (e) => { st.tema = e.target.value; window.api.tema(st.tema); commit(); } },
             [['sistema', 'Seguir o Windows'], ['claro', 'Claro'], ['escuro', 'Escuro']].map(([v, l]) => h('option', { value: v, selected: (st.tema || 'sistema') === v }, l))), 'O modo escuro também escurece os gráficos'))),
+      cardAtualizacoes(),
       cardNuvem,
       h('div', { class: 'card' },
         h('h2', null, 'Projeção dos índices'),
@@ -1347,7 +1389,7 @@ function render() {
   const v = state.view.tipo;
   const conteudo = v === 'imovel' ? viewImovel() : v === 'indices' ? viewIndices() : v === 'calendario' ? viewCalendario() : v === 'config' ? viewConfig() : viewPainel();
   const scroll = $main.scrollTop;
-  $main.replaceChildren(...[conteudo].flat(Infinity).filter(Boolean));
+  $main.replaceChildren(...[avisoVersao(), conteudo].flat(Infinity).filter(Boolean));
   $main.scrollTop = scroll;
 }
 
@@ -1357,5 +1399,10 @@ function render() {
   render();
   await atualizarIndices();
   verificarNotificacao();
-  setInterval(() => { verificarNotificacao(); atualizarIndices(); }, 3600 * 1000);
+  verificarAtualizacao();
+  let horas = 0;
+  setInterval(() => {
+    verificarNotificacao(); atualizarIndices();
+    if (++horas % 6 === 0) verificarAtualizacao();
+  }, 3600 * 1000);
 })();

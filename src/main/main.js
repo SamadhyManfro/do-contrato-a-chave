@@ -281,6 +281,14 @@ function rodarSmoke(win) {
       await clicar('Previsão', '.tab'); await wait(200);
       await js(`(() => { const s = document.querySelector('.card select'); s.value = '999'; s.dispatchEvent(new Event('change')); })()`); await wait(200);
       await clicar('Painel'); await shot('14-painel-ate-o-fim');
+      // aviso de versão nova (no teste, o "GitHub" responde v9.9.9)
+      await wait(500);
+      const faixa = await js(`document.querySelector('.aviso-versao')?.textContent || 'sem aviso'`);
+      await shot('19a-aviso-versao');
+      await clicar('Ver novidades e baixar'); await wait(300);
+      const abriu = fs.existsSync(path.join(SMOKE_DIR, 'atualizacao.txt')) ? fs.readFileSync(path.join(SMOKE_DIR, 'atualizacao.txt'), 'utf8') : 'não abriu';
+      await clicar('Ignorar esta versão'); await wait(300);
+      log.push(`ATUALIZACAO: faixa="${faixa}" | abriu=${abriu} | depois de ignorar: ${await js(`document.querySelector('.aviso-versao') ? 'ainda aparece' : 'sumiu'`)}`);
       // comentário: abre a Issue preenchida (no teste, grava o endereço em vez de abrir o navegador)
       await clicar('Enviar comentário'); await wait(200);
       await js(`(() => { const d = document.querySelector('dialog'); const [tit, msg] = [d.querySelector('input[type=text]'), d.querySelector('textarea')]; tit.value = 'Gráfico por imóvel'; msg.value = 'Seria bom ver o gráfico & a tabela juntos.'; })()`);
@@ -365,6 +373,39 @@ ipcMain.handle('app:tema', (_e, tema) => { nativeTheme.themeSource = TEMAS[tema]
 function temaSalvo() {
   try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')).settings?.tema || 'sistema'; } catch { return 'sistema'; }
 }
+
+// ---------- atualizações: última versão publicada nos Releases do GitHub ----------
+ipcMain.handle('app:verificarAtualizacao', async () => {
+  const repo = repositorioGitHub();
+  if (!repo) return { atual: pkg.version, erro: 'Repositório não configurado' };
+  let rel;
+  if (SMOKE_DIR) rel = { tag_name: 'v9.9.9', html_url: `https://github.com/${repo}/releases/tag/v9.9.9`, body: 'Teste automático', published_at: new Date().toISOString() };
+  else {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+        signal: ctl.signal, headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'do-contrato-a-chave' },
+      });
+      if (res.status === 404) return { atual: pkg.version, ultima: null }; // ainda sem versões publicadas
+      if (!res.ok) return { atual: pkg.version, erro: `GitHub respondeu ${res.status}` };
+      rel = await res.json();
+    } catch (e) {
+      return { atual: pkg.version, erro: e.name === 'AbortError' ? 'Sem resposta do GitHub' : 'Sem conexão com o GitHub' };
+    } finally { clearTimeout(t); }
+  }
+  return {
+    atual: pkg.version, ultima: String(rel.tag_name || '').replace(/^v/i, ''), url: rel.html_url,
+    notas: String(rel.body || '').slice(0, 1500), publicadaEm: rel.published_at,
+  };
+});
+// abre no navegador só páginas do próprio repositório (página da versão nova)
+ipcMain.handle('app:abrirGitHub', async (_e, url) => {
+  const repo = repositorioGitHub();
+  if (!repo || !String(url).startsWith(`https://github.com/${repo}/`)) throw new Error('Endereço inválido');
+  if (SMOKE_DIR) { fs.writeFileSync(path.join(SMOKE_DIR, 'atualizacao.txt'), url); return; }
+  await shell.openExternal(url);
+});
 
 ipcMain.handle('comentario:abrir', async (_e, url) => {
   const repo = repositorioGitHub();

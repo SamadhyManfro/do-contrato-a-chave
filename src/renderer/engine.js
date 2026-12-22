@@ -677,3 +677,12 @@ export function indicesNecessarios(data) {
   }
   return [...set];
 }
+
+// ---------- atualizações ----------
+/** true se a versão "nova" (ex.: "v0.7.0") é maior que a "atual" (ex.: "0.6.0"). */
+export function versaoMaisNova(nova, atual) {
+  const partes = (v) => String(v || '').replace(/^v/i, '').split(/[.-]/).slice(0, 3).map(n => parseInt(n, 10) || 0);
+  const [a, b] = [partes(nova), partes(atual)];
+  for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); }
+  return false;
+}
