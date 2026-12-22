@@ -693,6 +693,19 @@ export function indicesNecessarios(data) {
   return [...set];
 }
 
+// ---------- valores em reais digitados ----------
+/** Lê "27.248,78", "27248,78", "27.248", "27248.78" e "27,248.78" (extratos em formato inglês). */
+export function lerDinheiro(txt) {
+  if (typeof txt === 'number') return txt;
+  let s = String(txt ?? '').replace(/[R$\s]/g, '');
+  const v = s.lastIndexOf(','), p = s.lastIndexOf('.');
+  if (v >= 0 && p >= 0) s = v > p ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, ''); // o último separador é o dos centavos
+  else if (v >= 0) s = /^-?\d{1,3}(,\d{3}){2,}$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); // 27.248 = vinte e sete mil
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
 // ---------- atualizações ----------
 /** true se a versão "nova" (ex.: "v0.7.0") é maior que a "atual" (ex.: "0.6.0"). */
 export function versaoMaisNova(nova, atual) {

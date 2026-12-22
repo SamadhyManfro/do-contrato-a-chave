@@ -213,3 +213,9 @@ test('comparação com euro e bitcoin: compra no mês do pagamento e avalia no f
   // meses futuros: sem projeção, vale a última cotação
   assert.ok(Math.abs(E.analisar(p, E.criarContexto(data, { hojeData: '2027-04-15' })).euro - 2700) < 1e-6);
 });
+
+test('valores em reais digitados de vários jeitos', () => {
+  for (const [txt, v] of [['27.248,78', 27248.78], ['27248,78', 27248.78], ['27248.78', 27248.78], ['27,248.78', 27248.78], ['27.248', 27248],
+    ['1.089.950,68', 1089950.68], ['1,089,950.68', 1089950.68], ['1.089.950', 1089950], ['R$ 3.159,27', 3159.27], ['3159', 3159], ['12,5', 12.5], ['12.5', 12.5], ['', 0], ['abc', 0], [5, 5]])
+    assert.equal(E.lerDinheiro(txt), v, txt);
+});

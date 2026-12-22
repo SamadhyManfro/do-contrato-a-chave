@@ -237,7 +237,8 @@ function rodarSmoke(win) {
       const n0 = await js(`document.querySelectorAll('tbody tr').length`);
       await js(`[...document.querySelectorAll('button')].find(b => b.textContent.startsWith('Gerar série')).click()`);
       await wait(200);
-      await js(`(() => { const d = document.querySelector('dialog'); const s = d.querySelectorAll('select'); s[0].value = 'balao'; s[0].dispatchEvent(new Event('change')); const i = d.querySelectorAll('input'); i[2].value = '10.000,00'; })()`);
+      await js(`(() => { const d = document.querySelector('dialog'); const s = d.querySelectorAll('select'); s[0].value = 'balao'; s[0].dispatchEvent(new Event('change')); const i = d.querySelectorAll('input'); i[2].value = '10.000'; i[2].dispatchEvent(new Event('change')); })()`);
+      log.push('VALOR digitado 10.000 vira: ' + await js(`document.querySelectorAll('dialog input')[2].value`));
       await shot('02c-modal-serie');
       await js(`[...document.querySelectorAll('dialog button')].find(b => b.textContent === 'Gerar').click()`);
       await wait(300);

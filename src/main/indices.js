@@ -20,14 +20,28 @@ async function fetchTimeout(url, opts = {}, ms = 45000) {
   finally { clearTimeout(t); }
 }
 
+/** O Banco Central às vezes devolve uma página de erro no lugar dos dados: tenta até 3 vezes. */
+async function jsonBCB(url) {
+  for (let i = 1; ; i++) {
+    try {
+      const res = await fetchTimeout(url, { headers: { Accept: 'application/json' } });
+      if (!res.ok) throw new Error(`Banco Central respondeu ${res.status}`);
+      const txt = await res.text();
+      if (!txt.trimStart().startsWith('[')) throw new Error('Banco Central fora do ar no momento');
+      return JSON.parse(txt);
+    } catch (e) {
+      if (i === 3) throw e;
+      await new Promise(ok => setTimeout(ok, 1500 * i));
+    }
+  }
+}
+
 async function buscarBCB(key, desde = '01/01/2012') {
   const code = SGS[key];
   const hoje = new Date();
   const ate = `${String(hoje.getDate()).padStart(2, '0')}/${String(hoje.getMonth() + 1).padStart(2, '0')}/${hoje.getFullYear()}`;
   const url = `https://api.bcb.gov.br/dados/serie/bcdata.sgs.${code}/dados?formato=json&dataInicial=${desde}&dataFinal=${ate}`;
-  const res = await fetchTimeout(url, { headers: { Accept: 'application/json' } });
-  if (!res.ok) throw new Error(`Banco Central respondeu ${res.status}`);
-  const arr = await res.json();
+  const arr = await jsonBCB(url);
   const valores = {};
   for (const r of arr) {
     const [, mm, yyyy] = r.data.split('/');
@@ -51,16 +65,30 @@ function cotacaoMensal(dias, mesAtual = new Date().toISOString().slice(0, 7)) {
   return valores;
 }
 
-async function buscarEuro() {
+async function buscarEuro(desde = 2012) {
   const ano = new Date().getFullYear(), blocos = [];
-  for (let a = 2012; a <= ano; a += 9) blocos.push([a, Math.min(a + 8, ano)]); // séries diárias: até 10 anos por consulta
-  const partes = await Promise.all(blocos.map(async ([a, b]) => {
-    const res = await fetchTimeout(`https://api.bcb.gov.br/dados/serie/bcdata.sgs.21619/dados?formato=json&dataInicial=01/01/${a}&dataFinal=31/12/${b}`, { headers: { Accept: 'application/json' } });
-    if (!res.ok) throw new Error(`Banco Central respondeu ${res.status}`);
-    return res.json();
-  }));
+  for (let a = desde; a <= ano; a += 9) blocos.push([a, Math.min(a + 8, ano)]); // séries diárias: até 10 anos por consulta
+  const partes = await Promise.all(blocos.map(([a, b]) => jsonBCB(`https://api.bcb.gov.br/dados/serie/bcdata.sgs.21619/dados?formato=json&dataInicial=01/01/${a}&dataFinal=31/12/${b}`)));
   const dias = partes.flat().map(r => [r.data.split('/').reverse().join('-'), Number(String(r.valor).replace(',', '.'))]);
   return { tipo: 'preco', valores: cotacaoMensal(dias), fonte: 'Banco Central — SGS 21619' };
+}
+
+/** Coluna do arquivo público de índices do projeto (atualizado todo dia pelo GitHub). */
+const CSV_INDICES = 'https://raw.githubusercontent.com/SamadhyManfro/do-contrato-a-chave/main/indices/indices.csv';
+async function colunaPublicada(coluna, divisor) {
+  const res = await fetchTimeout(CSV_INDICES);
+  if (!res.ok) throw new Error(`GitHub respondeu ${res.status}`);
+  const linhas = (await res.text()).trim().split(/\r?\n/).map(l => l.split(','));
+  const j = linhas[0].indexOf(coluna), valores = {};
+  if (j > 0) for (const l of linhas.slice(3)) if (l[j]) valores[`${l[0].slice(0, 4)}-${l[0].slice(4)}`] = Number(l[j]) / divisor;
+  if (!Object.keys(valores).length) throw new Error('Sem cotações no arquivo publicado');
+  return valores;
+}
+/** O Banco Central costuma travar ao pedir anos antigos: o histórico vem do arquivo publicado e só o recente vem de lá. */
+async function buscarEuroNoApp() {
+  const [antigo, recente] = await Promise.allSettled([colunaPublicada('EUR', 1e4), buscarEuro(new Date().getFullYear() - 1)]);
+  if (antigo.status === 'rejected') return buscarEuro();
+  return { tipo: 'preco', valores: { ...antigo.value, ...(recente.value?.valores || {}) }, fonte: 'Banco Central — SGS 21619' };
 }
 
 async function buscarBitcoin() {
@@ -71,7 +99,7 @@ async function buscarBitcoin() {
   if (!t?.length) throw new Error('Mercado Bitcoin não enviou cotações');
   return { tipo: 'preco', valores: cotacaoMensal(t.map((s, i) => [new Date(s * 1000).toISOString().slice(0, 10), Number(c[i])])), fonte: 'Mercado Bitcoin' };
 }
-const COTACOES = { EUR: buscarEuro, BTC: buscarBitcoin };
+const COTACOES = { EUR: buscarEuroNoApp, BTC: buscarBitcoin };
 
 function parseCookies(res) {
   const list = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [res.headers.get('set-cookie') || ''];

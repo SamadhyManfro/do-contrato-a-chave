@@ -140,11 +140,17 @@ function field(label, input, help, wide) {
 function inText(obj, key, opts = {}) {
   return h('input', { type: 'text', value: obj[key] ?? '', placeholder: opts.placeholder || '', onchange: (e) => { obj[key] = e.target.value; commit(opts); } });
 }
+/** Ao sair do campo, mostra o valor com pontos e centavos (vazio continua vazio). */
+function formatarDinheiro(el) { if (el.value.trim()) el.value = num(E.lerDinheiro(el.value)); }
+/** Campo de valor solto (janelas): valor inicial opcional. */
+function campoDinheiro(valor = null) {
+  return h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,00', value: valor == null ? '' : num(valor), onchange: (e) => formatarDinheiro(e.target) });
+}
 function inMoney(obj, key, opts = {}) {
   const v = obj[key];
   return h('input', {
     type: 'text', inputmode: 'decimal', value: v === '' || v == null ? '' : num(v), placeholder: opts.placeholder || '0,00',
-    onchange: (e) => { obj[key] = e.target.value.trim() === '' && opts.allowEmpty ? '' : parseNum(e.target.value); commit(opts); },
+    onchange: (e) => { obj[key] = e.target.value.trim() === '' && opts.allowEmpty ? '' : E.lerDinheiro(e.target.value); formatarDinheiro(e.target); commit(opts); },
   });
 }
 function inNum(obj, key, opts = {}) {
@@ -714,14 +720,14 @@ function exportarCsvParcelas(p, lista) {
 function modalPagar(p, par) {
   const orig = p.parcelas.find(x => x.id === par.id);
   const f = { data: hojeISO(), valor: Math.round(par.valorCorrigido * 100) / 100 };
-  const inp = h('input', { type: 'text', inputmode: 'decimal', value: num(f.valor) });
+  const inp = campoDinheiro(f.valor);
   const dt = h('input', { type: 'date', value: f.data });
   abrirModal(`Registrar pagamento — ${E.TIPOS_PARCELA[par.tipo]} ${E.fmtMes(par.vencimento)}`,
     h('div', null,
       h('p', { class: 'hint' }, `Valor previsto: ${brl(par.valorCorrigido)}${par.estimado ? ' (com índice projetado)' : ''}. Informe o valor exato do boleto pago.`),
       h('div', { class: 'form' }, field('Data do pagamento', dt), field('Valor pago (R$)', inp), listaAnexosParcela(p, par.id))),
     h('button', { class: 'btn primary', onclick: () => {
-      orig.pago = { data: dt.value || hojeISO(), valor: parseNum(inp.value) };
+      orig.pago = { data: dt.value || hojeISO(), valor: E.lerDinheiro(inp.value) };
       $modal.close(); commit(); toast('Pagamento registrado');
     } }, 'Confirmar pagamento'));
 }
@@ -732,12 +738,12 @@ function modalParcela(p, par) {
   const t = novo ? { tipo: 'balao', vencimento: E.addMonths(ctx().hoje, 1), valorBase: 0, descricao: '', corrige: true, pago: null } : { ...orig, pago: orig.pago ? { ...orig.pago } : null };
   const tipo = h('select', null, Object.entries(E.TIPOS_PARCELA).map(([k, l]) => h('option', { value: k, selected: k === t.tipo }, l)));
   const venc = h('input', { type: 'month', value: t.vencimento });
-  const val = h('input', { type: 'text', inputmode: 'decimal', value: num(t.valorBase) });
+  const val = campoDinheiro(t.valorBase);
   const desc = h('input', { type: 'text', value: t.descricao || '' });
   const corr = h('input', { type: 'checkbox', checked: t.corrige !== false });
   const pagoChk = h('input', { type: 'checkbox', checked: !!t.pago });
   const pData = h('input', { type: 'date', value: t.pago?.data || hojeISO() });
-  const pVal = h('input', { type: 'text', inputmode: 'decimal', value: t.pago ? num(t.pago.valor) : '' });
+  const pVal = campoDinheiro(t.pago ? t.pago.valor : null);
   abrirModal(novo ? 'Nova parcela' : 'Editar parcela',
     h('div', { class: 'form' },
       field('Tipo', tipo), field('Vencimento', venc),
@@ -748,9 +754,9 @@ function modalParcela(p, par) {
     [!novo ? h('button', { class: 'btn danger', style: { marginRight: 'auto' }, onclick: () => { $modal.close(); confirmar('Excluir esta parcela?', () => { p.parcelas = p.parcelas.filter(x => x.id !== orig.id); commit(); }); } }, 'Excluir') : null,
       h('button', { class: 'btn primary', onclick: () => {
         const alvo = orig || { id: E.novoId() };
-        Object.assign(alvo, { tipo: tipo.value, vencimento: venc.value, valorBase: parseNum(val.value), descricao: desc.value, corrige: corr.checked });
+        Object.assign(alvo, { tipo: tipo.value, vencimento: venc.value, valorBase: E.lerDinheiro(val.value), descricao: desc.value, corrige: corr.checked });
         if (pagoChk.checked) {
-          const valor = pVal.value.trim() ? parseNum(pVal.value) : (par ? Math.round(par.valorCorrigido * 100) / 100 : alvo.valorBase);
+          const valor = pVal.value.trim() ? E.lerDinheiro(pVal.value) : (par ? Math.round(par.valorCorrigido * 100) / 100 : alvo.valorBase);
           alvo.pago = { data: pData.value || hojeISO(), valor };
         } else alvo.pago = null;
         if (!alvo.vencimento) return toast('Informe o vencimento');
@@ -765,7 +771,7 @@ function modalSerie(p) {
   const ini = h('input', { type: 'month', value: E.addMonths(hoje, 1) });
   const qtd = h('input', { type: 'number', min: 1, value: 36 });
   const intervalo = h('select', null, [[1, 'Mensal'], [2, 'Bimestral'], [3, 'Trimestral'], [6, 'Semestral'], [12, 'Anual']].map(([v, l]) => h('option', { value: v }, l)));
-  const val = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,00' });
+  const val = campoDinheiro();
   const desc = h('input', { type: 'text', placeholder: 'ex.: Parcela, Balão anual…' });
   const pagasAte = h('input', { type: 'month' });
   tipo.addEventListener('change', () => { if (tipo.value === 'balao') { intervalo.value = '12'; qtd.value = 3; } else if (tipo.value === 'mensal') { intervalo.value = '1'; qtd.value = 36; } else { intervalo.value = '1'; qtd.value = 1; } });
@@ -778,8 +784,8 @@ function modalSerie(p) {
         field('Valor-base de cada (R$)', val), field('Descrição', desc),
         field('Marcar como pagas até (opcional)', pagasAte, 'Para parcelas antigas: marca como pagas pelo valor corrigido. Depois você pode ajustar cada uma.', true))),
     h('button', { class: 'btn primary', onclick: () => {
-      if (!ini.value || !(Number(qtd.value) > 0) || !parseNum(val.value)) return toast('Preencha início, quantidade e valor');
-      const novas = E.gerarSerie({ tipo: tipo.value, inicio: ini.value, quantidade: Number(qtd.value), intervalo: Number(intervalo.value), valor: parseNum(val.value), descricao: desc.value });
+      if (!ini.value || !(Number(qtd.value) > 0) || !E.lerDinheiro(val.value)) return toast('Preencha início, quantidade e valor');
+      const novas = E.gerarSerie({ tipo: tipo.value, inicio: ini.value, quantidade: Number(qtd.value), intervalo: Number(intervalo.value), valor: E.lerDinheiro(val.value), descricao: desc.value });
       p.parcelas.push(...novas);
       if (pagasAte.value) {
         const c = ctx();
@@ -951,7 +957,7 @@ function abaCustos(p) {
   const cat = h('select', null, CATEGORIAS_CUSTO.map(cn => h('option', { value: cn }, cn)));
   const dt = h('input', { type: 'date', value: n.data });
   const desc = h('input', { type: 'text', placeholder: 'Opcional' });
-  const val = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,00' });
+  const val = campoDinheiro();
   const lista = [...p.custos].sort((a, b) => b.data.localeCompare(a.data));
   const porCat = {};
   for (const cst of p.custos) porCat[cst.categoria] = (porCat[cst.categoria] || 0) + Number(cst.valor || 0);
@@ -961,8 +967,8 @@ function abaCustos(p) {
       h('div', { class: 'inline', style: { alignItems: 'flex-end' } },
         field('Data', dt), field('Categoria', cat), field('Descrição', desc), field('Valor (R$)', val),
         h('button', { class: 'btn primary', onclick: () => {
-          if (!parseNum(val.value)) return toast('Informe o valor');
-          p.custos.push({ id: E.novoId(), data: dt.value || hojeISO(), categoria: cat.value, descricao: desc.value, valor: parseNum(val.value) });
+          if (!E.lerDinheiro(val.value)) return toast('Informe o valor');
+          p.custos.push({ id: E.novoId(), data: dt.value || hojeISO(), categoria: cat.value, descricao: desc.value, valor: E.lerDinheiro(val.value) });
           commit(); toast('Custo adicionado');
         } }, 'Adicionar'))),
     h('div', { class: 'grid grid-2' },
@@ -1235,7 +1241,7 @@ function viewIndices() {
             field('Valor', inText(manual, 'valor', { rerender: false, placeholder: 'CUB em R$/m² ou variação em %' }))),
           h('div', { class: 'actions', style: { marginTop: '12px' } },
             h('button', { class: 'btn primary', onclick: () => {
-              const v = parseNum(manual.valor);
+              const v = manual.key.startsWith('CUB:') ? E.lerDinheiro(manual.valor) : parseNum(manual.valor);
               if (!manual.key || !manual.mes || !String(manual.valor).trim() || (manual.key.startsWith('CUB:') && v <= 0)) return toast('Preencha índice, mês e valor');
               const tipo = manual.key.startsWith('CUB:') ? 'nivel' : 'percentual';
               const s = d.indices[manual.key] = d.indices[manual.key] || { tipo, valores: {}, manuais: {}, fonte: 'Manual' };
@@ -1439,7 +1445,7 @@ function viewConfig() {
           h('button', { class: 'btn', onclick: () => window.api.abrirPasta() }, 'Abrir pasta dos dados'),
           h('button', { class: 'btn', onclick: () => window.api.exportar(state.data).then(r => r && toast('Backup exportado')) }, 'Exportar backup…'),
           h('button', { class: 'btn', onclick: () => confirmar('Importar um backup substitui todos os dados atuais. Continuar?', async () => {
-            try { const d = await window.api.importar(); if (d) { state.data = d; commit(); toast('Backup importado'); } } catch (e) { toast('Erro: ' + e.message); }
+            try { const d = await window.api.importar(); if (d) { state.data = d; commit({ checarIndices: true }); toast('Backup importado'); } } catch (e) { toast('Erro: ' + e.message); }
           }, 'Importar') }, 'Importar backup…'),
           h('button', { class: 'btn', onclick: carregarExemplo }, 'Carregar imóvel de exemplo'))),
     ),
