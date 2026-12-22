@@ -1,9 +1,10 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Notification, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Notification, nativeTheme, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { randomUUID } = require('crypto');
 const { atualizarIndices, listarSinduscons } = require('./indices');
+const criarLigacaoPlanilha = require('./planilha');
 
 // Modo de teste automático: SMOKE_DIR=<pasta> usa dados temporários e salva capturas de tela
 app.commandLine.appendSwitch('lang', 'pt-BR'); // campos de data/mês em português
@@ -328,6 +329,22 @@ function rodarSmoke(win) {
       await win.webContents.insertText('Y');
       await mouse(await centro(`[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Parcelas')`)); await wait(300);
       log.push('CLIQUE após editar: aba=' + await js(`document.querySelector('.tab.active').textContent`));
+      // planilha do Google: SMOKE_PLANILHA=<endereço local> faz o papel do Apps Script
+      if (process.env.SMOKE_PLANILHA) {
+        const texto = () => js(`document.querySelector('.planilha-status').textContent`);
+        await clicar('Configurações'); await wait(200);
+        await clicar('Conectar planilha'); await wait(200);
+        await clicar('Copiar código', 'dialog button'); await wait(300);
+        await js(`document.querySelector('dialog input').value = ${JSON.stringify(process.env.SMOKE_PLANILHA)}`);
+        await shot('31-planilha-modal');
+        await clicar('Conectar e enviar', 'dialog button'); await wait(1500);
+        log.push('PLANILHA conectada: ' + await texto());
+        await js(`document.querySelector('.planilha-status').scrollIntoView({ block: 'center' })`); await shot('32-planilha-config');
+        await clicar('Exemplo'); await clicar('Contrato', '.tab'); await wait(200);
+        await set('Construtora', 'Construtora Editada'); await wait(9000); // envio automático depois de editar
+        await clicar('Configurações'); await wait(500);
+        log.push('PLANILHA depois de editar: ' + await texto());
+      }
       // modo escuro: troca o tema em Configurações e fotografa as telas principais
       await clicar('Configurações'); await wait(200);
       await set('Tema', 'escuro'); await wait(600);
@@ -413,6 +430,18 @@ ipcMain.handle('comentario:abrir', async (_e, url) => {
   if (SMOKE_DIR) { fs.writeFileSync(path.join(SMOKE_DIR, 'comentario.txt'), url); return; }
   await shell.openExternal(url);
 });
+// ---------- planilha do Google (envio pelo Apps Script do próprio usuário) ----------
+const planilha = criarLigacaoPlanilha(DATA_DIR, { aceitarLocal: !!SMOKE_DIR });
+ipcMain.handle('planilha:status', () => planilha.status());
+ipcMain.handle('planilha:copiarCodigo', () => {
+  const codigo = planilha.script();
+  if (SMOKE_DIR) fs.writeFileSync(path.join(SMOKE_DIR, 'codigo.gs'), codigo); else clipboard.writeText(codigo);
+});
+ipcMain.handle('planilha:conectar', (_e, url) => planilha.conectar(url));
+ipcMain.handle('planilha:desconectar', () => planilha.desconectar());
+ipcMain.handle('planilha:enviar', (_e, dados, forcar) => planilha.enviar(dados, !!forcar));
+ipcMain.handle('planilha:abrir', async () => { const { link } = planilha.status(); if (link && !SMOKE_DIR) await shell.openExternal(link); });
+
 ipcMain.handle('backup:escolherPasta', async (e) => {
   if (SMOKE_DIR) { const p = path.join(SMOKE_DIR, 'nuvem'); fs.mkdirSync(p, { recursive: true }); return p; }
   const { canceled, filePaths } = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {

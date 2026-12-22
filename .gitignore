@@ -4,6 +4,8 @@ dist/
 *.log
 # dados pessoais nunca vão para o repositório
 Meus Imoveis - dados/
+Do Contrato a Chave - dados/
+planilha.json
 dados.json
 
 # cópia de teste da planilha (índices colados, só para conferir no LibreOffice)

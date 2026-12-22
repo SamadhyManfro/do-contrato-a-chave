@@ -1,4 +1,5 @@
 import * as E from './engine.js';
+import { montarEnvio } from './planilha.js';
 
 // ================= estado =================
 const state = {
@@ -91,6 +92,7 @@ function salvar() {
       if (r?.recarregar) return location.reload();
       if (r?.backupErro && r.backupErro !== state.ultimoErroBackup) toast('Backup na nuvem falhou: ' + r.backupErro);
       state.ultimoErroBackup = r?.backupErro || null;
+      agendarPlanilha();
     }).catch(e => toast('Erro ao salvar: ' + e.message));
   }, 250);
 }
@@ -1225,6 +1227,81 @@ function viewIndices() {
   ];
 }
 
+// ================= PLANILHA DO GOOGLE =================
+const pl = { status: null, enviando: false, pendente: false, timer: null, avisos: [] };
+/** Espera alguns segundos sem edições antes de enviar, para não mandar cada tecla. */
+function agendarPlanilha() {
+  if (!pl.status?.conectada) return;
+  clearTimeout(pl.timer);
+  pl.timer = setTimeout(() => enviarPlanilha(), 6000);
+}
+async function enviarPlanilha({ forcar = false } = {}) {
+  if (!pl.status?.conectada) return null;
+  if (pl.enviando) { pl.pendente = true; return null; }
+  clearTimeout(pl.timer);
+  pl.enviando = true; pintarPlanilha();
+  const erroAntes = pl.status.ultimoErro;
+  let r;
+  try {
+    const envio = montarEnvio(state.data, ctx());
+    pl.avisos = envio.avisos;
+    r = await window.api.planilha.enviar(envio, forcar);
+    pl.status = await window.api.planilha.status();
+  } catch (e) { r = { ok: false, erro: msgErro(e) }; pl.status = { ...pl.status, ultimoErro: r.erro }; }
+  pl.enviando = false; pintarPlanilha();
+  if (!r.ok && r.erro && r.erro !== erroAntes) toast('Planilha do Google: ' + r.erro); // avisa uma vez por problema
+  if (pl.pendente) { pl.pendente = false; agendarPlanilha(); }
+  return r;
+}
+function textoPlanilha() {
+  const s = pl.status;
+  if (!s?.conectada) return 'Nenhuma planilha conectada.';
+  if (pl.enviando) return 'Enviando para a planilha…';
+  if (s.ultimoErro) return `Último envio falhou: ${s.ultimoErro} O app tenta de novo na próxima alteração e ao abrir.`;
+  return s.ultimoEnvio ? `Planilha atualizada em ${new Date(s.ultimoEnvio).toLocaleString('pt-BR')}.` : 'Conectada, ainda sem envio.';
+}
+function pintarPlanilha() {
+  const el = document.querySelector('.planilha-status');
+  if (!el) return;
+  el.className = 'small planilha-status ' + (pl.status?.ultimoErro && !pl.enviando ? 'neg' : 'muted');
+  el.textContent = textoPlanilha();
+  document.querySelector('.planilha-avisos')?.replaceChildren(...pl.avisos.map(a => h('li', null, a)));
+}
+function modalPlanilha() {
+  const url = h('input', { type: 'text', placeholder: 'https://script.google.com/macros/s/…/exec' });
+  const passo = (...t) => h('li', null, ...t);
+  abrirModal('Conectar planilha do Google', h('div', null,
+    h('ol', { class: 'passos' },
+      passo('Clique em ', h('b', null, 'Copiar código'), '. ', h('button', { class: 'btn sm', onclick: () => window.api.planilha.copiarCodigo().then(() => toast('Código copiado')).catch(e => toast(msgErro(e))) }, 'Copiar código')),
+      passo('Na planilha, abra ', h('b', null, 'Extensões → Apps Script'), ', apague o que estiver lá, cole o código e salve (Ctrl+S).'),
+      passo('Clique em ', h('b', null, 'Implantar → Nova implantação'), '. Na engrenagem, escolha ', h('b', null, 'App da Web'), '.'),
+      passo('Em "Executar como", deixe ', h('b', null, 'Eu'), '. Em "Quem pode acessar", escolha ', h('b', null, 'Qualquer pessoa'), '. Clique em Implantar e autorize com a sua conta.'),
+      passo('Copie o ', h('b', null, 'URL do App da Web'), ' (termina em /exec) e cole aqui:')),
+    url,
+    h('p', { class: 'small muted' }, '"Qualquer pessoa" vale só para o endereço de envio, que exige a chave secreta do código. A planilha pode continuar como Restrita.'),
+    h('p', { class: 'small' }, h('b', null, 'Atenção: '), 'o envio substitui o que está nas abas Imóveis, Parcelas e Custos da planilha pelos dados do app.')),
+  h('button', { class: 'btn primary', onclick: async () => {
+    try { pl.status = await window.api.planilha.conectar(url.value); } catch (e) { return toast(msgErro(e)); }
+    $modal.close(); render();
+    const r = await enviarPlanilha({ forcar: true });
+    if (r?.ok) { toast('Planilha conectada e atualizada'); render(); }
+  } }, 'Conectar e enviar'));
+}
+function cardPlanilha() {
+  const on = pl.status?.conectada;
+  const status = h('p', { class: 'small planilha-status ' + (pl.status?.ultimoErro ? 'neg' : 'muted') }, textoPlanilha());
+  return h('div', { class: 'card' },
+    h('h2', null, 'Planilha do Google'),
+    h('p', { class: 'hint' }, 'O que você edita no app vai sozinho para a sua planilha, alguns segundos depois. O caminho é só de ida: faça as alterações no app, porque o que for digitado na planilha é trocado no próximo envio.'),
+    status,
+    h('ul', { class: 'small muted planilha-avisos' }, pl.avisos.map(a => h('li', null, a))),
+    h('div', { class: 'actions' }, on ? [
+      h('button', { class: 'btn primary', onclick: () => enviarPlanilha({ forcar: true }).then(r => r?.ok && toast('Planilha atualizada')) }, 'Enviar agora'),
+      pl.status.link ? h('button', { class: 'btn', onclick: () => window.api.planilha.abrir() }, 'Abrir planilha') : null,
+      h('button', { class: 'btn', onclick: () => confirmar('Parar de enviar os dados para a planilha? O que já está nela continua lá.', async () => { pl.status = await window.api.planilha.desconectar(); pl.avisos = []; render(); }, 'Desconectar') }, 'Desconectar'),
+    ] : h('button', { class: 'btn primary', onclick: modalPlanilha }, 'Conectar planilha…')));
+}
+
 // ================= CONFIGURAÇÕES =================
 function cardAtualizacoes() {
   const cfg = state.data.settings.atualizacoes ||= { avisar: true, ignorada: null, notificada: null };
@@ -1284,6 +1361,7 @@ function viewConfig() {
           field('Tema', h('select', { onchange: (e) => { st.tema = e.target.value; window.api.tema(st.tema); commit(); } },
             [['sistema', 'Seguir o Windows'], ['claro', 'Claro'], ['escuro', 'Escuro']].map(([v, l]) => h('option', { value: v, selected: (st.tema || 'sistema') === v }, l))), 'O modo escuro também escurece os gráficos'))),
       cardAtualizacoes(),
+      cardPlanilha(),
       cardNuvem,
       h('div', { class: 'card' },
         h('h2', null, 'Projeção dos índices'),
@@ -1308,7 +1386,7 @@ function viewConfig() {
           h('label', { class: 'check field' }, chkInicio, 'Abrir o app junto com o Windows'))),
       h('div', { class: 'card' },
         h('h2', null, 'Seus dados'),
-        h('p', { class: 'hint' }, 'Tudo fica salvo só neste computador. Um backup automático dos dados é feito por dia (últimos 30 dias). O backup exportado inclui também os documentos, numa pasta ao lado do arquivo.'),
+        h('p', { class: 'hint' }, 'Tudo fica salvo neste computador; para fora só vai o que você ligar (planilha do Google e backup na nuvem). Um backup automático dos dados é feito por dia (últimos 30 dias). O backup exportado inclui também os documentos, numa pasta ao lado do arquivo.'),
         h('p', null, 'Arquivo: ', caminho),
         h('p', { class: 'small muted' }, modo),
         h('div', { class: 'actions' },
@@ -1397,7 +1475,9 @@ function render() {
   state.data = await window.api.carregar();
   window.api.tema(state.data.settings.tema || 'sistema');
   render();
+  pl.status = await window.api.planilha.status();
   await atualizarIndices();
+  enviarPlanilha(); // manda o que ficou pendente quando o app foi fechado (se nada mudou, não envia)
   verificarNotificacao();
   verificarAtualizacao();
   let horas = 0;

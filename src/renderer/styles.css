@@ -263,3 +263,9 @@ details ul { margin: 8px 0 0; padding-left: 18px; line-height: 1.5; color: var(-
 .caminho { flex: 1; min-width: 240px; padding: 8px; background: var(--surface-2); border-radius: 6px; }
 code { color: var(--text); }
 .aviso-versao { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 9px 32px; background: var(--accent-soft); color: var(--info); border-bottom: 1px solid var(--line); font-size: 13px; }
+
+/* passos para conectar a planilha do Google */
+.passos { margin: 0 0 12px; padding-left: 20px; }
+.passos li { margin-bottom: 8px; line-height: 1.45; }
+.planilha-avisos { margin: 0 0 10px; padding-left: 18px; }
+.planilha-avisos:empty { display: none; }

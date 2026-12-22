@@ -349,7 +349,7 @@ for r in range(2, 2 + N_IMOVEIS):
         'AE': f'=IF(X{r}="",99999,IFERROR({ym_para_n(f"INDEX({chr(39)}Níveis{chr(39)}!$B$4:${COL_FIM_NIVEIS}$4,MATCH(X{r},{NIV_CHAVES},0))")},-1))',
         'AF': f'=IF(OR(A{r}="",Y{r}=""),IF(A{r}="","",D{r}),D{r}*{L(f"W{r}", f"MIN(AB{r},Z{r})-H{r}")}/{L(f"W{r}", f"Y{r}")})',
         'AG': f'=IF(A{r}="","",SUMIFS(Parcelas!$D$2:$D${1 + N_PARCELAS},Parcelas!$A$2:$A${1 + N_PARCELAS},A{r}))',
-        'AH': (f'=IF(A{r}="","",IF(AND(N(D{r})>0,ABS(N(AG{r})-D{r})>D{r}*0.01),"Parcelas somam "&TEXT(AG{r},"#,##0")&": confira",'
+        'AH': (f'=IF(A{r}="","",IF(AND(N(D{r})>0,COUNTIFS(Parcelas!$A$2:$A${1 + N_PARCELAS},A{r},Parcelas!$B$2:$B${1 + N_PARCELAS},"Financiamento")=0,ABS(N(AG{r})-D{r})*100>D{r}),"Parcelas somam "&TEXT(AG{r},"#,##0")&": confira",'
                f'IF(OR(AD{r}<0,AE{r}<0),"Índice sem dados: preencha Índices manuais",IF(G{r}="","Falta o mês-base","OK"))))'),
     }
     for letra, formula in f.items():
@@ -382,7 +382,8 @@ cols_p = ['Imóvel', 'Tipo', 'Vencimento', 'Valor-base (R$)', 'Corrigir pelo ín
 cols_p_aux = ['linha imóvel', 'n venc', 'defasagem', 'n base', 'n chaves', 'chave obra', 'chave pós', 'juros', 'n fim',
               'L obra base', 'L obra venc', 'L pós chaves', 'L pós venc', 'n alvo fim', 'L obra fim', 'L pós fim', 'fator venc',
               'fator fim', 'valor até o fim', 'estimada', 'data venc (dia)', 'pago', 'n fluxo', 'data fluxo', 'chave alerta',
-              'fluxo TIR', 't anos', 'fator CDI', 'CDI bruto', 'CDI líquido']
+              'fluxo TIR', 't anos', 'fator CDI', 'CDI bruto', 'CDI líquido',
+              'amortização', 'id no app']   # AR e AS: preenchidas pelo app (src/main/planilha.gs)
 cabecalho(wp, 1, cols_p + cols_p_aux, [32, 17, 13, 18, 14, 13, 18, 32, 32, 19, 24, 18, 10] + [11] * len(cols_p_aux), 48)
 fmt_p = [None, None, MES, BRL, None, DATA, BRL, None, None]
 ANL = 'Análise!'
@@ -410,7 +411,7 @@ for r in range(2, 2 + N_PARCELAS):
         'AC': g(L(f'T{r}', f'AA{r}-P{r}')),
         'AD': g(f'IF(OR(E{r}="Não",Q{r}=""),1,X{r}/W{r}*IF(O{r}>R{r},Z{r}/Y{r}*(1+U{r})^(O{r}-R{r}),1))'),
         'AE': g(f'IF(OR(E{r}="Não",Q{r}=""),1,AB{r}/W{r}*IF(AA{r}>R{r},AC{r}/Y{r}*(1+U{r})^(AA{r}-R{r}),1))'),
-        'AF': g(f'N(D{r})*AE{r}', '0'),
+        'AF': g(f'IF(AR{r}<>"",AR{r},N(D{r})*AE{r})', '0'),
         'AG': g(f'IF(O{r}<=R{r},O{r}-P{r}>{imv("AD")},O{r}-P{r}>{imv("AE")})', 'FALSE'),
         'AH': g(f'DATE(YEAR(C{r}),MONTH(C{r}),MIN(IF(N({imv("L")})=0,10,{imv("L")}),DAY(EOMONTH(C{r},0))))'),
         'AI': g(f'OR(F{r}<>"",G{r}<>"")', 'FALSE'),
