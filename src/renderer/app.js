@@ -41,6 +41,9 @@ const brl = (n) => (n == null || isNaN(n)) ? '—' : brlF.format(n || 0); // "||
 const brl0 = (n) => (n == null || isNaN(n)) ? '—' : new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }).format(n);
 const pct = (n, d = 2) => (n == null || isNaN(n)) ? '—' : `${(n * 100).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d })}%`;
 const num = (n, d = 2) => Number(n || 0).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const eurF = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'EUR' });
+const eur = (n) => (n == null || isNaN(n)) ? '—' : eurF.format(n || 0);
+const cotacao = (n) => (n == null || isNaN(n)) ? '—' : `R$ ${num(n, 4)}`;
 const fmtData = (s) => s ? s.slice(0, 10).split('-').reverse().join('/') : '';
 const hojeISO = () => E.dataISO();
 const compacto = (n) => {
@@ -178,7 +181,7 @@ function badge(status) {
     prevista: 'Valor calculado com índice já publicado',
     estimada: 'Valor usa índice projetado (ainda não publicado)',
     atrasada: 'Vencimento já passou e não foi marcada como paga',
-    transferida: 'Vence depois da venda — passou para o comprador',
+    transferida: 'Não foi paga até a venda — ficou com o comprador ou foi quitada',
   };
   return h('span', { class: `badge b-${status}`, title: tips[status] || '' }, nomes[status] || status);
 }
@@ -319,6 +322,7 @@ function renderSidebar() {
     h('div', { class: 'brand' }, h('img', { class: 'brand-mark', src: 'icon.png', alt: '' }), 'Do Contrato à Chave'),
     item('Painel', () => go('painel'), v.tipo === 'painel'),
     item('Calendário', () => go('calendario'), v.tipo === 'calendario', nAlertas ? `${nAlertas} alerta(s)` : null),
+    item('Remessas em euro', () => go('remessas'), v.tipo === 'remessas'),
     h('div', { class: 'nav-section' }, 'Imóveis'),
     ...imoveis,
     h('button', { class: 'nav-item nav-add', onclick: novoImovel }, '+ Adicionar imóvel'),
@@ -1077,7 +1081,7 @@ function abaAnalise(p) {
           : h('p', { class: 'muted small' }, 'Nenhuma avaliação ainda.')),
       h('div', { class: 'card' },
         h('h2', null, a.vendido ? 'Venda registrada' : 'Registrar venda'),
-        h('p', { class: 'hint' }, 'Ao vender, as parcelas que vencem depois da data da venda passam para o comprador (ou são quitadas).'),
+        h('p', { class: 'hint' }, 'Ao vender, as parcelas ainda não pagas ficam com o comprador (ou são quitadas). Marque antes como pagas as que você pagou.'),
         h('div', { class: 'form' },
           field('Data da venda', inDate(vendaForm, 'data', { rerender: false })),
           field('Valor de venda (R$)', inMoney(vendaForm, 'valor', { rerender: false })),
@@ -1347,11 +1351,73 @@ function cardPlanilha() {
     h('p', { class: 'hint' }, 'O que você edita no app vai sozinho para a sua planilha, alguns segundos depois. O caminho é só de ida: faça as alterações no app, porque o que for digitado na planilha é trocado no próximo envio.'),
     status,
     h('ul', { class: 'small muted planilha-avisos' }, pl.avisos.map(a => h('li', null, a))),
+    on && pl.status.codigoAntigo ? h('div', { class: 'note codigo-antigo' }, h('b', null, 'Atualize o código da planilha '), 'para receber as remessas em euro e a correção dos imóveis vendidos:',
+      h('ol', { class: 'passos' },
+        h('li', null, h('button', { class: 'btn sm', onclick: () => window.api.planilha.copiarCodigo().then(() => toast('Código copiado')).catch(e => toast(msgErro(e))) }, 'Copiar código')),
+        h('li', null, 'Na planilha, abra ', h('b', null, 'Extensões → Apps Script'), ', apague tudo, cole o código novo e salve (Ctrl+S).'),
+        h('li', null, 'Clique em ', h('b', null, 'Implantar → Gerenciar implantações'), ', no lápis, escolha ', h('b', null, 'Versão: Nova versão'), ' e clique em Implantar. O endereço continua o mesmo.'),
+        h('li', null, 'Volte aqui e clique em ', h('b', null, 'Enviar agora'), '.'))) : null,
     h('div', { class: 'actions' }, on ? [
-      h('button', { class: 'btn primary', onclick: () => enviarPlanilha({ forcar: true }).then(r => r?.ok && toast('Planilha atualizada')) }, 'Enviar agora'),
+      h('button', { class: 'btn primary', onclick: () => enviarPlanilha({ forcar: true }).then(r => { if (r?.ok) { toast('Planilha atualizada'); render(); } }) }, 'Enviar agora'),
       pl.status.link ? h('button', { class: 'btn', onclick: () => window.api.planilha.abrir() }, 'Abrir planilha') : null,
       h('button', { class: 'btn', onclick: () => confirmar('Parar de enviar os dados para a planilha? O que já está nela continua lá.', async () => { clearTimeout(pl.timer); pl.status = await window.api.planilha.desconectar(); pl.avisos = []; pl.fase = ''; render(); }, 'Desconectar') }, 'Desconectar'),
     ] : h('button', { class: 'btn primary', onclick: modalPlanilha }, 'Conectar planilha…')));
+}
+
+// ================= REMESSAS EM EURO =================
+/** Campos de uma remessa, com a cotação calculada enquanto se digita. */
+function camposRemessa(r = {}) {
+  const data = h('input', { type: 'date', value: r.data || hojeISO() });
+  const euros = campoDinheiro(r.eur ?? null), reais = campoDinheiro(r.brl ?? null);
+  const im = h('select', null, h('option', { value: '' }, 'Nenhum / vários'), state.data.imoveis.map(p => h('option', { value: p.id, selected: p.id === r.imovelId }, p.nome || 'Sem nome')));
+  const obs = h('input', { type: 'text', value: r.obs || '', placeholder: 'ex.: Wise, banco' });
+  const cot = h('output', { class: 'cotacao-remessa' }, '—');
+  const calc = () => { const a = E.lerDinheiro(euros.value), b = E.lerDinheiro(reais.value); cot.textContent = a > 0 && b > 0 ? cotacao(b / a) : '—'; };
+  euros.addEventListener('input', calc); reais.addEventListener('input', calc); calc();
+  return {
+    campos: [field('Data', data), field('Euros enviados (€)', euros), field('Reais recebidos (R$)', reais), field('Cotação (R$ por €)', cot), field('Imóvel', im), field('Observação', obs)],
+    ler() {
+      const v = { data: data.value, eur: E.lerDinheiro(euros.value), brl: E.lerDinheiro(reais.value), imovelId: im.value || null, obs: obs.value.trim() };
+      if (!v.data || !(v.eur > 0) || !(v.brl > 0)) { toast('Informe a data, os euros enviados e os reais recebidos'); return null; }
+      return v;
+    },
+  };
+}
+function modalRemessa(r) {
+  const f = camposRemessa(r);
+  abrirModal('Editar remessa', h('div', { class: 'form' }, f.campos), h('button', { class: 'btn primary', onclick: () => {
+    const v = f.ler(); if (!v) return;
+    Object.assign(state.data.remessas.find(x => x.id === r.id), v); $modal.close(); commit();
+  } }, 'Salvar'));
+}
+function viewRemessas() {
+  const d = state.data;
+  d.remessas ||= [];
+  const s = E.resumoRemessas(d), nova = camposRemessa();
+  const nome = (id) => d.imoveis.find(p => p.id === id)?.nome || '';
+  return [
+    pageHead('Remessas em euro', 'Quanto você enviou em euros, quanto recebeu em reais e a que cotação'),
+    h('div', { class: 'tiles' },
+      tile('Total enviado', eur(s.eur), `${s.lista.length} remessa(s)`),
+      tile('Total recebido', brl(s.brl)),
+      tile('Sua cotação média', cotacao(s.cotacao), 'Reais recebidos ÷ euros enviados'),
+      tile('Última cotação do euro', cotacao(s.ultima), s.mesUltima ? `Banco Central, ${E.fmtMes(s.mesUltima)}` : 'Atualize os índices')),
+    h('div', { class: 'card' },
+      h('h2', null, 'Adicionar remessa'), h('p', { class: 'hint' }, 'Use o total de euros que saiu da sua conta (com a taxa) e os reais que caíram na conta do Brasil: assim a cotação já mostra o custo real do envio.'),
+      h('div', { class: 'inline', style: { alignItems: 'flex-end' } }, nova.campos,
+        h('button', { class: 'btn primary', onclick: () => { const v = nova.ler(); if (!v) return; d.remessas.push({ id: E.novoId(), ...v }); commit(); toast('Remessa adicionada'); } }, 'Adicionar'))),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'tabela-remessas' },
+      h('thead', null, h('tr', null, h('th', null, 'Data'), h('th', { class: 'num' }, 'Enviado'), h('th', { class: 'num' }, 'Recebido'), h('th', { class: 'num' }, 'Sua cotação'),
+        h('th', { class: 'num', title: 'Banco Central, média do mês (no mês atual, a última cotação)' }, 'Cotação do mês'), h('th', { class: 'num', title: 'Negativo = você recebeu menos reais por euro do que a cotação do mês' }, 'Diferença'), h('th', null, 'Imóvel'), h('th', null, 'Observação'), h('th'))),
+      h('tbody', null, s.lista.length ? s.lista.map(r => h('tr', null, h('td', null, fmtData(r.data)), h('td', { class: 'num' }, eur(r.eur)), h('td', { class: 'num' }, brl(r.brl)), h('td', { class: 'num' }, h('b', null, cotacao(r.cotacao))),
+        h('td', { class: 'num' }, cotacao(r.doMes)), h('td', { class: 'num ' + (r.diferenca == null ? '' : r.diferenca >= 0 ? 'pos' : 'neg') }, pct(r.diferenca)),
+        h('td', null, nome(r.imovelId)), h('td', { class: 'muted' }, r.obs || ''),
+        h('td', { class: 'num' }, h('button', { class: 'btn sm ghost', title: 'Editar', onclick: () => modalRemessa(r) }, '✎'),
+          h('button', { class: 'btn sm ghost danger', title: 'Excluir', onclick: () => confirmar('Excluir esta remessa?', () => { d.remessas = d.remessas.filter(x => x.id !== r.id); commit(); }) }, '✕')))) :
+        h('tr', null, h('td', { colspan: 9, class: 'muted' }, 'Nenhuma remessa cadastrada.'))),
+      s.lista.length ? h('tfoot', null, h('tr', { class: 'row-sum' }, h('td', null, 'Total'), h('td', { class: 'num' }, eur(s.eur)), h('td', { class: 'num' }, brl(s.brl)), h('td', { class: 'num' }, cotacao(s.cotacao)), h('td', { colspan: 5 }))) : null)),
+    h('p', { class: 'small muted' }, 'As remessas são só um registro: não mudam as parcelas pagas nem o lucro dos imóveis.'),
+  ];
 }
 
 // ================= CONFIGURAÇÕES =================
@@ -1517,7 +1583,7 @@ function render() {
   destruirGraficos();
   renderSidebar();
   const v = state.view.tipo;
-  const conteudo = v === 'imovel' ? viewImovel() : v === 'indices' ? viewIndices() : v === 'calendario' ? viewCalendario() : v === 'config' ? viewConfig() : viewPainel();
+  const conteudo = v === 'imovel' ? viewImovel() : v === 'indices' ? viewIndices() : v === 'calendario' ? viewCalendario() : v === 'config' ? viewConfig() : v === 'remessas' ? viewRemessas() : viewPainel();
   const scroll = $main.scrollTop;
   $main.replaceChildren(...[avisoVersao(), conteudo].flat(Infinity).filter(Boolean));
   $main.scrollTop = scroll;

@@ -23,7 +23,7 @@ Na primeira vez, o Windows pode avisar "O Windows protegeu o computador", porque
 
 ## Versão planilha (Google Planilhas)
 O arquivo [`planilha/Do-Contrato-a-Chave.xlsx`](planilha/Do-Contrato-a-Chave.xlsx) traz quase todas as funções do app numa planilha que abre direto no Google Drive, no computador e no celular:
-Painel, Imóveis, Parcelas (correção automática), Previsão com gráfico, Custos, Análise e IR (lucro, TIR, CDI, IR na venda) e simulador de Financiamento SAC × Price.
+Painel, Imóveis, Parcelas (correção automática), Previsão com gráfico, Custos, Remessas em euro, Análise e IR (lucro, TIR, CDI, IR na venda) e simulador de Financiamento SAC × Price.
 
 1. No Google Drive: **Novo → Upload de arquivo** e escolha o .xlsx.
 2. Abra o arquivo e use **Arquivo → Salvar como Planilhas Google**.
@@ -44,6 +44,7 @@ Cada pessoa usa a própria planilha: baixa o modelo deste repositório, sobe no 
 - **Correção automática**: CUB/m² do estado (projeto-padrão e desoneração configuráveis), INCC-DI, INCC-M, IPCA, IGP-M. Tem mês-base, defasagem do contrato e troca de índice + juros depois das chaves.
 - **Previsão**: valores dos próximos meses com índice projetado (média de 12 meses ou taxa fixa), em três cenários (otimista / base / pessimista).
 - **Financiamento nas chaves**: compara SAC e Price (juros, TR, seguros, CET, renda, amortização extra) e pode incluir as parcelas do banco no plano.
+- **Remessas em euro**: para quem envia dinheiro do exterior, anota os euros enviados e os reais recebidos e mostra a cotação de cada envio, a média e a diferença para a cotação do mês (Banco Central).
 - **Custos extras**: ITBI, escritura, registro, condomínio, IPTU etc.
 - **Análise**: lucro, ROI, TIR (XIRR), comparação com o mesmo dinheiro no CDI (bruto e líquido de IR), em euro e em bitcoin, avaliações de mercado, simulação e registro de venda.
 - **Imposto de Renda na venda**: estimativa com alíquotas progressivas, fator de redução por tempo e isenções (único imóvel até R$ 440 mil; reinvestimento em 180 dias).

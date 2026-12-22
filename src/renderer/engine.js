@@ -223,7 +223,7 @@ export function calcularParcelas(p, ctx) {
     const valorCorrigido = Number(par.valorBase || 0) * fator;
     let status;
     if (par.pago) status = 'pago';
-    else if (vendidoAntes(p, par.vencimento)) status = 'transferida';
+    else if (ficouComComprador(p, par.vencimento, ctx)) status = 'transferida';
     else if (dataVencimento(p, par.vencimento) < ctx.hojeData) status = 'atrasada';
     else status = estimado || par.projetada ? 'estimada' : 'prevista';
     return {
@@ -237,8 +237,13 @@ export function calcularParcelas(p, ctx) {
   }).sort((a, b) => a.vencimento.localeCompare(b.vencimento) || (a.tipo > b.tipo ? 1 : -1));
 }
 
-function vendidoAntes(p, venc) {
-  return p.venda?.data && monthDiff(p.venda.data.slice(0, 7), venc) > 0;
+/**
+ * Parcela não paga de imóvel vendido: fica com o comprador ou entra no saldo quitado, mesmo a já vencida.
+ * Se a venda está marcada para o futuro, as que vencem até lá ainda são suas.
+ */
+function ficouComComprador(p, venc, ctx) {
+  if (!p.venda?.data) return false;
+  return p.venda.data <= ctx.hojeData || monthDiff(p.venda.data.slice(0, 7), venc) > 0;
 }
 
 /** Saldo devedor das parcelas não pagas, corrigido até `mes` (sem projeção futura). */
@@ -697,13 +702,30 @@ export function indicesNecessarios(data) {
 /** Lê "27.248,78", "27248,78", "27.248", "27248.78" e "27,248.78" (extratos em formato inglês). */
 export function lerDinheiro(txt) {
   if (typeof txt === 'number') return txt;
-  let s = String(txt ?? '').replace(/[R$\s]/g, '');
+  let s = String(txt ?? '').replace(/[R$€\s]/g, '');
   const v = s.lastIndexOf(','), p = s.lastIndexOf('.');
   if (v >= 0 && p >= 0) s = v > p ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, ''); // o último separador é o dos centavos
   else if (v >= 0) s = /^-?\d{1,3}(,\d{3}){2,}$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
   else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); // 27.248 = vinte e sete mil
   const n = Number(s);
   return Number.isFinite(n) ? n : 0;
+}
+
+// ---------- remessas em euro ----------
+/**
+ * Dinheiro enviado do exterior: cotação de cada remessa (reais recebidos ÷ euros enviados, já com as taxas)
+ * e a diferença para a cotação média do mês (Banco Central). `ultima` é a cotação mais recente.
+ */
+export function resumoRemessas(data) {
+  const ref = data.indices?.EUR?.valores || {};
+  const lista = (data.remessas || []).map(r => {
+    const eur = Number(r.eur || 0), brl = Number(r.brl || 0);
+    const cotacao = eur > 0 && brl > 0 ? brl / eur : null, doMes = ref[String(r.data || '').slice(0, 7)] ?? null;
+    return { ...r, eur, brl, cotacao, doMes, diferenca: cotacao && doMes ? cotacao / doMes - 1 : null };
+  }).sort((a, b) => b.data.localeCompare(a.data));
+  const eur = lista.reduce((s, r) => s + r.eur, 0), brl = lista.reduce((s, r) => s + r.brl, 0);
+  const mesUltima = Object.keys(ref).sort().at(-1) || null;
+  return { lista, eur, brl, cotacao: eur > 0 ? brl / eur : null, ultima: mesUltima ? ref[mesUltima] : null, mesUltima };
 }
 
 // ---------- atualizações ----------

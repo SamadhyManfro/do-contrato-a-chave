@@ -41,6 +41,7 @@ function gravar(d) {
   var linP = garantirLinhas(pa, 11, d.parcelas.length);
   var linC = garantirLinhas(cu, 7, d.custos.length);
   prepararFinanciamento(im, pa, linP, MAX_IM);
+  prepararVendidos(pa, linP, MAX_IM);
 
   // links de comprovante digitados aqui continuam na mesma parcela
   var ids = pa.getRange(2, 45, linP, 1).getValues(), antigos = pa.getRange(2, 9, linP, 1).getValues(), links = {};
@@ -52,6 +53,8 @@ function gravar(d) {
   pa.getRange(2, 9, linP, 1).setValues(completar(d.parcelas.map(function (p) { return [links[p.id] || '']; }), linP, 1));
   pa.getRange(2, 44, linP, 2).setValues(completar(d.parcelas.map(function (p) { return [p.amort, p.id]; }), linP, 2));
   cu.getRange(2, 1, linC, 6).setValues(completar(d.custos, linC, 6));
+
+  gravarRemessas(ss, d.remessas || []);
 
   var c = d.config;
   cfg.getRange('B7').setValue(c.cenario);
@@ -79,7 +82,46 @@ function gravar(d) {
   var quando = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'dd/MM/yyyy HH:mm');
   aba('Painel').getRange('C2').setValue('Recebido do app em ' + quando).setFontStyle('italic').setFontColor('#5f6670');
   SpreadsheetApp.flush();
-  return { ok: true, imoveis: d.imoveis.length, parcelas: d.parcelas.length, link: ss.getUrl() };
+  return { ok: true, codigo: 2, imoveis: d.imoveis.length, parcelas: d.parcelas.length, link: ss.getUrl() };
+}
+
+/** Imóvel vendido não tem parcela em aberto: troca a fórmula do Status nas planilhas feitas antes da versão 0.9.2. */
+function prepararVendidos(pa, linhas, maxIm) {
+  if (pa.getRange(2, 11).getFormula().indexOf('$O$2') >= 0) return;
+  var f = [], im = function (col, r) { return 'INDEX(Imóveis!$' + col + '$2:$' + col + '$' + (1 + maxIm) + ';N' + r + ')'; };
+  for (var r = 2; r < 2 + linhas; r++) {
+    f.push(['=IF(A' + r + '="";"";IF($N' + r + '="";"Imóvel não cadastrado";IF(AI' + r + ';"Pago";IF(OR(O' + r + '>' + im('AA', r) +
+      ';AND(N(' + im('O', r) + ')>0;N(' + im('O', r) + ')<=Configurações!$B$3));"Transferida";IF(AH' + r + '<Configurações!$B$3;"Em aberto";IF(AG' + r + ';"Estimada";"Prevista"))))))']);
+  }
+  pa.getRange(2, 11, linhas, 1).setFormulas(f);
+}
+
+/** Aba Remessas (euros enviados, reais recebidos e cotação); é criada se a planilha for antiga. */
+function gravarRemessas(ss, lista) {
+  var ab = ss.getSheetByName('Remessas');
+  if (!ab) {
+    if (!lista.length) return;
+    ab = ss.insertSheet('Remessas');
+    ab.getRange(1, 1, 1, 8).setValues([['Data', 'Euros enviados (€)', 'Reais recebidos (R$)', 'Imóvel', 'Observação', 'Sua cotação (R$ por €)', 'Cotação do mês (Banco Central)', 'Diferença']]).setFontWeight('bold');
+    ab.getRange(1, 10, 3, 1).setValues([['Total enviado (€)'], ['Total recebido (R$)'], ['Sua cotação média']]).setFontWeight('bold');
+    ab.getRange(1, 11, 3, 1).setFormulas([['=SUM(B2:B)'], ['=SUM(C2:C)'], ['=IF(K1>0;K2/K1;"")']]);
+    ab.getRange(1, 11).setNumberFormat('[$€] #,##0.00'); ab.getRange(2, 11).setNumberFormat('"R$" #,##0.00'); ab.getRange(3, 11).setNumberFormat('"R$" 0.0000');
+  }
+  var total = Math.max(300, lista.length);
+  if (ab.getMaxRows() < total + 1) ab.insertRowsAfter(ab.getMaxRows(), total + 1 - ab.getMaxRows());
+  ab.getRange(2, 1, total, 5).setValues(completar(lista, total, 5));
+  ab.getRange(2, 1, total, 1).setNumberFormat('dd/mm/yyyy');
+  ab.getRange(2, 2, total, 1).setNumberFormat('[$€] #,##0.00');
+  ab.getRange(2, 3, total, 1).setNumberFormat('"R$" #,##0.00');
+  var f = [];
+  for (var r = 2; r < 2 + total; r++) {
+    var busca = "INDEX('Índices'!$A$4:$AZ$700;YEAR(A" + r + ')*12+MONTH(A' + r + ")-24144;MATCH(\"EUR\";'Índices'!$A$1:$AZ$1;0))";
+    f.push(['=IF(OR(N(B' + r + ')=0;N(C' + r + ')=0);"";C' + r + '/B' + r + ')', '=IF(A' + r + '="";"";IFERROR(IF(N(' + busca + ')>0;' + busca + '/10000;"");""))',
+      '=IF(OR(F' + r + '="";G' + r + '="");"";F' + r + '/G' + r + '-1)']);
+  }
+  ab.getRange(2, 6, total, 3).setFormulas(f);
+  ab.getRange(2, 6, total, 2).setNumberFormat('"R$" 0.0000');
+  ab.getRange(2, 8, total, 1).setNumberFormat('0.00%');
 }
 
 /** Completa a tabela com linhas vazias e impede que um texto vire fórmula. */

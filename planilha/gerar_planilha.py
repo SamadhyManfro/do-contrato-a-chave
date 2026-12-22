@@ -149,6 +149,7 @@ textos = [
     ('1. Abra a aba Imóveis e cadastre cada imóvel numa linha (apague a linha de exemplo).', None),
     ('2. Na aba Parcelas, uma linha por parcela: entrada, mensais, balões e chaves. "Valor-base" é o valor escrito no contrato.', None),
     ('3. Ao pagar, preencha "Pago em" e "Valor pago" (o valor exato do boleto). O status muda sozinho.', None),
+    ('Se você envia dinheiro do exterior, anote na aba Remessas os euros enviados e os reais recebidos: ela calcula a cotação.', None),
     ('4. Painel, Previsão e Análise e IR se atualizam sozinhos. Financiamento é um simulador independente.', None),
     ('', None),
     ('Cores', f_negrito),
@@ -425,7 +426,7 @@ for r in range(2, 2 + N_PARCELAS):
         'AQ': g(f'IF(AM{r}=0,0,-AM{r}+(AP{r}+AM{r})*(1-IF({ANL}$F$6-AK{r}<=180,0.225,IF({ANL}$F$6-AK{r}<=360,0.2,IF({ANL}$F$6-AK{r}<=720,0.175,0.15)))))', '0'),
         # visíveis
         'J': f'=IF(A{r}="","",IF($N{r}="","",N(D{r})*AD{r}))',
-        'K': (f'=IF(A{r}="","",IF($N{r}="","Imóvel não cadastrado",IF(AI{r},"Pago",IF(O{r}>{imv("AA")},"Transferida",'
+        'K': (f'=IF(A{r}="","",IF($N{r}="","Imóvel não cadastrado",IF(AI{r},"Pago",IF(OR(O{r}>{imv("AA")},AND(N({imv("O")})>0,N({imv("O")})<=Configurações!$B$3)),"Transferida",'
               f'IF(AH{r}<Configurações!$B$3,"Em aberto",IF(AG{r},"Estimada","Prevista"))))))'),
         'L': f'=IF(OR(A{r}="",$N{r}=""),"",IF(AI{r},IF(G{r}<>"",G{r},J{r}),J{r}))',
         'M': f'=IF(OR(A{r}="",$N{r}=""),"",AD{r})',
@@ -504,6 +505,40 @@ wcu.column_dimensions['M'].width = 70
 quebrar(wcu, 'M1:M1')
 for faixa in ('A2:A', 'D2:D'):
     quebrar(wcu, f'{faixa}{1 + N_CUSTOS}')
+
+# ================= Remessas em euro =================
+N_REMESSAS = 300
+wre = wb.create_sheet('Remessas')
+cabecalho(wre, 1, ['Data', 'Euros enviados (€)', 'Reais recebidos (R$)', 'Imóvel', 'Observação', 'Sua cotação (R$ por €)', 'Cotação do mês (Banco Central)', 'Diferença'],
+          [13, 20, 20, 32, 32, 18, 20, 13])
+EUR, COT = '[$€-2] #,##0.00', '"R$" 0.0000'
+for r in range(2, 2 + N_REMESSAS):
+    for col, fmt in enumerate([DATA, EUR, BRL, None, None], start=1):
+        estilo(wre.cell(row=r, column=col), fmt, fill_entrada)
+    busca = f"INDEX('Índices'!$A$4:$AZ$700,YEAR(A{r})*12+MONTH(A{r})-{N0},MATCH(\"EUR\",'Índices'!$A$1:$AZ$1,0))"
+    for letra, formula, fmt in [
+        ('F', f'=IF(OR(N(B{r})=0,N(C{r})=0),"",C{r}/B{r})', COT),
+        ('G', f'=IF(A{r}="","",IFERROR(IF(N({busca})>0,{busca}/10000,""),""))', COT),
+        ('H', f'=IF(OR(F{r}="",G{r}=""),"",F{r}/G{r}-1)', PCT),
+    ]:
+        wre[f'{letra}{r}'] = formula
+        estilo(wre[f'{letra}{r}'], fmt, fill_calc)
+validar(wre, f'D2:D{1 + N_REMESSAS}', V_IMOVEIS)
+for faixa in ('D2:D', 'E2:E'):
+    quebrar(wre, f'{faixa}{1 + N_REMESSAS}')
+for r, (rotulo, formula, fmt) in enumerate([
+    ('Total enviado (€)', f'=SUM(B2:B{1 + N_REMESSAS})', EUR), ('Total recebido (R$)', f'=SUM(C2:C{1 + N_REMESSAS})', BRL),
+    ('Sua cotação média', '=IF(K1>0,K2/K1,"")', COT)], start=1):
+    wre[f'J{r}'], wre[f'K{r}'] = rotulo, formula
+    estilo(wre[f'J{r}'], None, fill_kpi, f_negrito)
+    estilo(wre[f'K{r}'], fmt, fill_kpi, f_negrito)
+wre['J5'] = 'Use os euros que saíram da sua conta (com a taxa) e os reais que chegaram no Brasil: a cotação já mostra o custo real do envio.'
+wre['J5'].font = f_sub
+wre.column_dimensions['I'].width = 3
+wre.column_dimensions['J'].width = 40
+wre.column_dimensions['K'].width = 20
+quebrar(wre, 'J5:J5')
+wre.freeze_panes = 'B2'
 
 # ================= Análise e IR =================
 wa = wb.create_sheet('Análise', 4)
@@ -893,12 +928,12 @@ wpa.conditional_formatting.add(f'E{lin_v + 1}:E{lin_v + 15}', CellIsRule(operato
 wpa.conditional_formatting.add(f'H9:H{8 + N_IMOVEIS}', FormulaRule(formula=['AND(H9<>"",H9<>"Em dia",H9<>"Vendido")'], font=Font(color='C62F30', bold=True)))
 
 # ordem das abas
-ordem = ['Painel', 'Imóveis', 'Parcelas', 'Previsão', 'Custos', 'Análise', 'Comparação', 'Financiamento', 'Configurações', 'Índices', 'Índices manuais', 'Níveis', 'Como usar', 'Listas']
+ordem = ['Painel', 'Imóveis', 'Parcelas', 'Previsão', 'Custos', 'Remessas', 'Análise', 'Comparação', 'Financiamento', 'Configurações', 'Índices', 'Índices manuais', 'Níveis', 'Como usar', 'Listas']
 wb._sheets = [wb[n] for n in ordem]
 wb['Análise'].title = 'Análise'
 for nome in ['Índices', 'Níveis']:
     wb[nome].sheet_properties.tabColor = '858C96'
-for nome in ['Imóveis', 'Parcelas', 'Custos']:
+for nome in ['Imóveis', 'Parcelas', 'Custos', 'Remessas']:
     wb[nome].sheet_properties.tabColor = 'F2A600'
 wb['Painel'].sheet_properties.tabColor = AZUL
 wb.active = 0

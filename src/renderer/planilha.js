@@ -85,9 +85,12 @@ export function montarEnvio(data, ctx) {
     }
     if (p.semDeflacao) avisos.push(`${nome}: a planilha não tem a opção "não reduzir com índice negativo".`);
   });
+  const nomePorId = Object.fromEntries(lista.map((p, i) => [p.id, nomes[i]]));
+  const remessas = [...(data.remessas || [])].sort((a, b) => a.data.localeCompare(b.data))
+    .map(r => [serial(r.data), numero(r.eur), numero(r.brl), nomePorId[r.imovelId] || '', r.obs || '']);
   const s = data.settings || {}, pj = s.projecao || {}, fx = pj.taxasFixas || {};
   return {
-    versao: 1, imoveis, parcelas, custos, avisos,
+    versao: 1, imoveis, parcelas, custos, remessas, avisos,
     manuais: Object.fromEntries(Object.entries(manuais).map(([c, x]) => [c, x.valores])),
     config: {
       cenario: CENARIO[pj.cenario] || 'Base', metodo: pj.modo === 'fixa' ? 'Taxa fixa' : 'Média dos últimos 12 meses',

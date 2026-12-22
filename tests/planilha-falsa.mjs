@@ -33,7 +33,7 @@ function criarAba(nome, linhas, colunas, ini = {}) {
       const r = {
         getValues: () => grade(aba.v), getValue: () => aba.v(l, c), getFormulas: () => grade(aba.f), getFormula: () => aba.f(l, c),
         setValues: (d) => { escrever(vals, d, forms); return r; }, setValue: (x) => { escrever(vals, [[x]], forms); return r; },
-        setFormulas: (d) => { escrever(forms, d, vals); return r; }, setFontStyle: () => r, setFontColor: () => r,
+        setFormulas: (d) => { escrever(forms, d, vals); return r; }, setFontStyle: () => r, setFontColor: () => r, setFontWeight: () => r, setNumberFormat: () => r,
         copyTo(alvo) { alvo.preencher(l, c); },
         preencher(ol, oc) { for (let i = 0; i < nl; i++) for (let j = 0; j < nc; j++) for (const m of [vals, forms]) { const o = k(ol, oc + j); if (m.has(o)) m.set(k(l + i, c + j), m.get(o)); } },
       };
@@ -61,7 +61,7 @@ export function criarPlanilhaFalsa(codigo) {
   };
   const saida = (t) => ({ setMimeType: () => t, toString: () => t });
   const mundo = vm.createContext({
-    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: (n) => abas[n] || null, getUrl: () => 'https://docs.google.com/spreadsheets/d/teste/edit' }), flush() { } },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: (n) => abas[n] || null, insertSheet: (n) => (abas[n] = criarAba(n, 200, 26)), getUrl: () => 'https://docs.google.com/spreadsheets/d/teste/edit' }), flush() { } },
     LockService: { getScriptLock: () => ({ waitLock() { }, releaseLock() { } }) },
     ContentService: { createTextOutput: saida, MimeType: { JSON: 'json' } },
     Utilities: { formatDate: () => '22/12/2026 10:00' },

@@ -66,6 +66,37 @@ test('análise: pagamentos, saldo e lucro', () => {
   assert.equal(E.calcularParcelas(p, ctx).find(x => x.id === 'c').status, 'transferida');
 });
 
+test('imóvel vendido não cobra parcelas em aberto, nem as vencidas', () => {
+  const p = { ...E.novoImovel(), id: 'v', nome: 'V', indiceObra: 'NENHUM', indicePosChaves: 'NENHUM', diaVencimento: 16, valorTotal: 400, parcelas: [
+    { id: 'a', tipo: 'mensal', vencimento: '2026-01', valorBase: 100, pago: { data: '2026-01-16', valor: 100 } },
+    { id: 'b', tipo: 'mensal', vencimento: '2026-02', valorBase: 100, pago: null },
+    { id: 'c', tipo: 'mensal', vencimento: '2026-03', valorBase: 100, pago: null },
+    { id: 'd', tipo: 'mensal', vencimento: '2026-04', valorBase: 100, pago: null }] };
+  const ctx = E.criarContexto(data, { hojeData: '2026-03-22' });
+  const status = (venda) => E.calcularParcelas({ ...p, venda }, ctx).map(x => x.status).join();
+  assert.equal(status(null), 'pago,atrasada,atrasada,prevista');
+  const venda = { data: '2026-03-22', valor: 500, saldoQuitado: 0, ir: 0 };
+  assert.equal(status(venda), 'pago,transferida,transferida,transferida');
+  const vendido = { ...p, venda };
+  assert.equal(E.alertas({ ...data, imoveis: [vendido] }, ctx).filter(x => x.tipo !== 'ir').length, 0);
+  assert.equal(E.analisar(vendido, ctx).totalPrevistoRestante, 0);
+  near(E.analisar(vendido, ctx).lucro, 400);
+  near(E.analisar({ ...vendido, venda: { ...venda, saldoQuitado: '' } }, ctx).saldoQuitado, 300); // o saldo automático continua contando as vencidas
+  // venda marcada para o futuro: as que vencem até lá ainda são suas
+  assert.equal(status({ ...venda, data: '2026-04-20' }), 'pago,atrasada,atrasada,prevista');
+});
+
+test('remessas em euro: cotação, média ponderada e diferença para o mês', () => {
+  const s = E.resumoRemessas({ indices: { EUR: { valores: { '2026-01': 6, '2026-02': 6.4 } } }, remessas: [
+    { id: 'a', data: '2026-01-15', eur: 1000, brl: 5940 }, { id: 'b', data: '2026-02-10', eur: 3000, brl: 19200 }, { id: 'c', data: '2019-02-10', eur: 0, brl: 10 }] });
+  assert.deepEqual(s.lista.map(r => r.id), ['b', 'a', 'c']);
+  near(s.lista[1].cotacao, 5.94); near(s.lista[1].diferenca, -0.01); near(s.lista[0].diferenca, 0);
+  assert.equal(s.lista[2].cotacao, null); assert.equal(s.lista[2].doMes, null);
+  near(E.resumoRemessas({ remessas: [{ data: '2026-01-01', eur: 1000, brl: 5940 }, { data: '2026-01-02', eur: 3000, brl: 19200 }] }).cotacao, 6.285);
+  assert.equal(E.resumoRemessas({}).cotacao, null); assert.equal(s.ultima, 6.4);
+  assert.equal(E.lerDinheiro('€ 1.000,50'), 1000.5);
+});
+
 test('gerar série de balões', () => {
   const s = E.gerarSerie({ tipo: 'balao', inicio: '2026-06', quantidade: 3, intervalo: 6, valor: 5000 });
   assert.deepEqual(s.map(x => x.vencimento), ['2026-06', '2026-12', '2027-06']);

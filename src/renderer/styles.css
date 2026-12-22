@@ -168,6 +168,7 @@ tr.row-sum td { font-weight: 650; background: var(--surface-2); }
 .b-estimada { background: var(--info-bg); color: var(--info); }
 .b-atrasada { background: var(--bad-bg); color: var(--bad); }
 .b-transferida { background: var(--neutral-bg); color: var(--text-3); }
+.cotacao-remessa { display: block; min-width: 110px; padding: 8px 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .dot { width: 9px; height: 9px; border-radius: 3px; display: inline-block; flex: none; }
 
 /* ---------- forms ---------- */

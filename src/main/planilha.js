@@ -6,6 +6,8 @@ const { randomBytes, createHash } = require('crypto');
 
 const URL_OK = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/;
 
+const CODIGO = 2; // versão do planilha.gs; aumentar quando a planilha precisar do código novo
+
 module.exports = function criarLigacao(pasta, { aceitarLocal = false } = {}) {
   const arquivo = path.join(pasta, 'planilha.json');
   const ler = () => { try { return JSON.parse(fs.readFileSync(arquivo, 'utf8')); } catch { return {}; } };
@@ -15,8 +17,8 @@ module.exports = function criarLigacao(pasta, { aceitarLocal = false } = {}) {
     fs.renameSync(arquivo + '.tmp', arquivo);
   };
   const status = () => { // a chave nunca vai para a tela
-    const { url, link, ultimoEnvio, ultimoErro } = ler();
-    return { conectada: !!url, url: url || '', link: link || '', ultimoEnvio: ultimoEnvio || null, ultimoErro: ultimoErro || null };
+    const { url, link, ultimoEnvio, ultimoErro, codigo } = ler();
+    return { conectada: !!url, url: url || '', link: link || '', ultimoEnvio: ultimoEnvio || null, ultimoErro: ultimoErro || null, codigoAntigo: !!url && !!ultimoEnvio && (codigo || 1) < CODIGO };
   };
 
   function script() {
@@ -60,7 +62,7 @@ module.exports = function criarLigacao(pasta, { aceitarLocal = false } = {}) {
     if (agora.url !== c.url) return r; // desconectou ou trocou de planilha durante o envio
     if (r.ok) {
       const link = /^https:\/\/docs\.google\.com\/spreadsheets\//.test(r.link || '') ? r.link : agora.link;
-      gravar({ ...agora, hash, link, ultimoEnvio: new Date().toISOString(), ultimoErro: null });
+      gravar({ ...agora, hash, link, codigo: r.codigo || 1, ultimoEnvio: new Date().toISOString(), ultimoErro: null });
     } else gravar({ ...agora, ultimoErro: r.erro || 'Erro desconhecido' });
     return r;
   }

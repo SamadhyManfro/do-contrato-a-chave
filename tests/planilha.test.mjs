@@ -69,6 +69,11 @@ test('código da planilha: grava, preserva links, cresce, recusa chave errada e 
     assert.equal(pa.v(2, 1), 'Apto A'); assert.equal(pa.v(2, 8), "'=1+1"); assert.equal(pa.v(2, 6), serial('2025-02-10')); assert.equal(pa.v(4, 1), '');
     assert.equal(falsa.abas['Índices manuais'].v(158, 2), 2000); // jan/2025
     assert.match(pa.f(2, 32), /AR2<>""/);
+    // Status corrigido também na planilha antiga; sem remessas, a aba não é criada
+    assert.match(pa.f(601, 11), /N601\)\)<=Configurações!\$B\$3\)\);"Transferida"/);
+    for (const f of [pa.f(2, 11)]) assert.equal(f.split('(').length, f.split(')').length);
+    assert.equal(falsa.abas.Remessas, undefined);
+    assert.equal(lig.status().codigoAntigo, false);
     pa.set(3, 9, 'https://drive/comprovante');
     // mais de 600 parcelas: a tabela cresce e o link continua na parcela certa
     d.imoveis[0].parcelas.push(...E.gerarSerie({ tipo: 'mensal', inicio: '2025-03', quantidade: 700, valor: 10 }));
@@ -77,6 +82,21 @@ test('código da planilha: grava, preserva links, cresce, recusa chave errada e 
     assert.equal(pa.v(linha, 9), 'https://drive/comprovante');
     assert.equal(pa.v(3, 9), '');
     assert.ok(pa.f(703, 11));
+    // remessas: cria a aba, em ordem de data, com a cotação em fórmula
+    d.remessas = [{ id: 'r2', data: '2026-02-10', eur: 500, brl: 3100, imovelId: null, obs: '=x' }, { id: 'r1', data: '2026-01-15', eur: 1000, brl: 6150.5, imovelId: d.imoveis[0].id, obs: 'Wise' }];
+    assert.equal((await lig.enviar(montarEnvio(d, ctxDe(d)))).ok, true);
+    const re = falsa.abas.Remessas;
+    assert.deepEqual([1, 2, 3, 4, 5].map(c => re.v(2, c)), [serial('2026-01-15'), 1000, 6150.5, 'Apto A', 'Wise']);
+    assert.equal(re.v(3, 5), "'=x"); assert.match(re.f(2, 6), /C2\/B2/); assert.match(re.f(2, 7), /EUR/); assert.ok(re.f(301, 8));
+    for (const c of [6, 7, 8]) assert.equal(re.f(2, c).split('(').length, re.f(2, c).split(')').length);
+    d.remessas = [];
+    assert.equal((await lig.enviar(montarEnvio(d, ctxDe(d)))).ok, true);
+    assert.equal(re.v(2, 2), ''); // apagar no app apaga na planilha
+    // planilha com o código antigo: funciona, mas o app avisa
+    const nova = falsa.post;
+    falsa.post = () => JSON.stringify({ ok: true });
+    assert.equal((await lig.enviar(e, true)).ok, true); assert.equal(lig.status().codigoAntigo, true);
+    falsa.post = nova;
     // chave trocada
     falsa.post = criarPlanilhaFalsa(lig.script().replace(/CHAVE = '.*'/, "CHAVE = 'outra'")).post;
     const ruim = await lig.enviar(e, true);
