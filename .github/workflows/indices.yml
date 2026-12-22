@@ -1,0 +1,39 @@
+# Atualiza indices/indices.csv todo dia. A planilha do Google lê esse arquivo com IMPORTDATA.
+name: Atualizar índices
+
+on:
+  schedule:
+    - cron: "0 12 * * *" # 9h no horário de Brasília
+  workflow_dispatch: {} # botão "Run workflow" na aba Actions
+
+permissions:
+  contents: write # para gravar o CSV atualizado no repositório
+
+concurrency:
+  group: indices
+  cancel-in-progress: false
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Instalar só as dependências de produção
+        run: npm ci --omit=dev --ignore-scripts
+      - name: Buscar índices (Banco Central e CBIC)
+        run: node scripts/gerar-indices.mjs
+      - name: Gravar se mudou
+        run: |
+          if git diff --quiet -- indices/indices.csv; then
+            echo "Sem mudanças nos índices."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add indices/indices.csv
+            git commit -m "Índices atualizados em $(date -u +%Y-%m-%d)"
+            git push
+          fi

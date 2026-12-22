@@ -21,6 +21,18 @@ Na primeira vez, o Windows pode avisar "O Windows protegeu o computador", porque
 - `npm test`: testes do motor de cálculo
 - `npm run portatil`: gera as duas versões em `dist\`
 
+## Versão planilha (Google Planilhas)
+O arquivo [`planilha/Do-Contrato-a-Chave.xlsx`](planilha/Do-Contrato-a-Chave.xlsx) traz quase todas as funções do app numa planilha que abre direto no Google Drive, no computador e no celular:
+Painel, Imóveis, Parcelas (correção automática), Previsão com gráfico, Custos, Análise e IR (lucro, TIR, CDI, IR na venda) e simulador de Financiamento SAC × Price.
+
+1. No Google Drive: **Novo → Upload de arquivo** e escolha o .xlsx.
+2. Abra o arquivo e use **Arquivo → Salvar como Planilhas Google**.
+3. Em **Arquivo → Configurações**, deixe a localidade como **Brasil** (datas e R$ no formato brasileiro).
+4. Se aparecer o aviso de dados externos na aba Índices, clique em **Permitir acesso**.
+
+Os índices chegam pela fórmula `IMPORTDATA`, lendo [`indices/indices.csv`](indices/indices.csv). Esse arquivo é atualizado todo dia pela tarefa [`.github/workflows/indices.yml`](.github/workflows/indices.yml) (aba **Actions** do GitHub), que roda `scripts/gerar-indices.mjs`.
+Para regerar a planilha: `python planilha/gerar_planilha.py` (e `--teste` + `python planilha/verificar.py` para conferir as fórmulas no LibreOffice).
+
 ## O que faz
 - **Imóveis**: contrato, valor total, construtora, UF.
 - **Parcelas**: entrada, mensais, balões, chaves, financiamento. Gera séries de uma vez (ex.: 36 mensais, 3 balões anuais). Registra o valor pago e compara com o previsto.

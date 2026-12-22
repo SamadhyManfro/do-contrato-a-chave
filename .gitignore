@@ -5,3 +5,6 @@ dist/
 # dados pessoais nunca vão para o repositório
 Meus Imoveis - dados/
 dados.json
+
+# cópia de teste da planilha (índices colados, só para conferir no LibreOffice)
+planilha/*-TESTE.xlsx
