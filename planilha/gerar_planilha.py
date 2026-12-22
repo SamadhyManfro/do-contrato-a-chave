@@ -54,10 +54,10 @@ N_CUSTOS = 300
 N_MESES = 468            # jan/2012 a dez/2050 na aba Níveis
 N0 = 2012 * 12           # índice interno de jan/2012 (ano*12 + mês - 1)
 
-# chaves publicadas no CSV (mesma ordem de scripts/gerar-indices.mjs)
-UFS_CUB = ['AC', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MG', 'PR', 'PB', 'PA', 'PE', 'PI', 'RN', 'RJ', 'RO', 'RR', 'SC', 'SE']
+# chaves lidas do CSV pelo nome da coluna (RO e SE saem vazias no CSV, por isso ficam nas manuais)
+UFS_CUB = ['AC', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MG', 'PR', 'PB', 'PA', 'PE', 'PI', 'RN', 'RJ', 'RR', 'SC']
 CHAVES_AUTO = ['INCC_DI', 'INCC_M', 'IPCA', 'IGPM', 'CDI', 'TR'] + [f'CUB_{u}' for u in UFS_CUB]
-CHAVES_MANUAIS = ['CUB_SP', 'CUB_RS', 'CUB_MS', 'CUB_AL', 'CUB_TO']
+CHAVES_MANUAIS = ['CUB_SP', 'CUB_RS', 'CUB_MS', 'CUB_AL', 'CUB_TO', 'CUB_RO', 'CUB_SE', 'CUB_AP']
 TODAS = CHAVES_AUTO + CHAVES_MANUAIS
 COL_FIM_NIVEIS = get_column_letter(1 + len(TODAS))     # B..AG
 NIV_DADOS = f"'Níveis'!$B$8:${COL_FIM_NIVEIS}${7 + N_MESES}"
@@ -91,7 +91,7 @@ def chave_de(nome_indice, uf):
             f'IF({nome_indice}="IGP-M","IGPM",IF({nome_indice}="IPCA","IPCA","")))))')
 
 
-def cabecalho(ws, linha, titulos, larguras=None):
+def cabecalho(ws, linha, titulos, larguras=None, altura=34):
     for i, t in enumerate(titulos, start=1):
         c = ws.cell(row=linha, column=i, value=t)
         c.font, c.fill, c.border = f_cab, fill_cab, borda
@@ -99,7 +99,14 @@ def cabecalho(ws, linha, titulos, larguras=None):
     if larguras:
         for i, w in enumerate(larguras, start=1):
             ws.column_dimensions[get_column_letter(i)].width = w
-    ws.row_dimensions[linha].height = 32
+    ws.row_dimensions[linha].height = altura
+
+
+def quebrar(ws, faixa):
+    """Texto longo quebra linha dentro da célula em vez de vazar ou ser cortado."""
+    for linha in ws[faixa]:
+        for c in linha:
+            c.alignment = Alignment(wrap_text=True, vertical='center', horizontal=c.alignment.horizontal)
 
 
 def estilo(c, fmt=None, fill=None, fonte=f_normal):
@@ -151,7 +158,7 @@ textos = [
     ('Índices (atualização automática)', f_negrito),
     ('A aba Índices importa todo dia, do projeto no GitHub, o CUB/m² R8-N de cada estado (CBIC) e INCC-DI, INCC-M, IPCA, IGP-M, CDI e TR (Banco Central).', None),
     ('Na primeira vez, o Google pode pedir para "Permitir acesso" a dados externos: clique em Permitir.', None),
-    ('SP, RS, MS, AL, TO, RO e SE não têm o CUB R8-N no site da CBIC: digite os valores mensais (R$/m²) na aba Índices manuais.', None),
+    ('SP, RS, MS, AL, TO, RO, SE e AP não têm o CUB R8-N no site da CBIC: digite os valores mensais (R$/m²) na aba Índices manuais.', None),
     ('Meses sem índice publicado são projetados pela média dos últimos 12 meses (ou taxa fixa, na aba Configurações), com cenários otimista/base/pessimista.', None),
     ('', None),
     ('Como funciona a correção', f_negrito),
@@ -193,8 +200,8 @@ wl.sheet_state = 'hidden'
 # ================= Configurações =================
 wc = wb.create_sheet('Configurações')
 wc.column_dimensions['A'].width = 46
-wc.column_dimensions['B'].width = 30
-wc.column_dimensions['C'].width = 22
+wc.column_dimensions['B'].width = 52
+wc.column_dimensions['C'].width = 62
 wc['A1'] = 'Configurações'
 wc['A1'].font = f_titulo
 linhas_cfg = [
@@ -222,6 +229,8 @@ for i, k in enumerate(['CUB', 'INCC_DI', 'INCC_M', 'IPCA', 'IGPM', 'CDI', 'TR'],
     estilo(wc.cell(row=i, column=2), PCT, fill_entrada)
 for c in ('C7', 'C10'):
     wc[c].font = f_sub
+quebrar(wc, 'B22:B22')
+wc.row_dimensions[22].height = 30
 validar(wc, 'B7', V_CENARIO)
 validar(wc, 'B10', V_METODO)
 
@@ -235,10 +244,13 @@ if TESTE:
 else:
     wi['A1'] = '=IMPORTDATA(Configurações!$B$22)'
 wi.freeze_panes = 'B4'
+for col in range(1, 2 + 27):
+    wi.column_dimensions[get_column_letter(col)].width = 12
 
 # ================= Índices manuais =================
 wm = wb.create_sheet('Índices manuais')
-wm['A1'] = 'mes'
+wm['A1'] = 'Mês'
+wm['A1'].font, wm['A1'].fill = f_cab, fill_cab
 for i, k in enumerate(CHAVES_MANUAIS, start=2):
     c = wm.cell(row=1, column=i, value=k)
     c.font, c.fill = f_cab, fill_cab
@@ -247,10 +259,13 @@ for r in range(N_MESES):
     ano, mes = divmod(N0 + r, 12)
     wm.cell(row=2 + r, column=1, value=ano * 100 + mes + 1).font = f_normal
     for col in range(2, 2 + len(CHAVES_MANUAIS)):
-        wm.cell(row=2 + r, column=col).fill = fill_entrada
-        wm.cell(row=2 + r, column=col).number_format = '#,##0.00'
-wm['H1'] = 'Digite o CUB/m² (R$) de cada mês na coluna do estado (linha do mês AAAAMM). Pode renomear o cabeçalho para outro índice no formato de nível, como CUB_XX.'
-wm['H1'].font = f_sub
+        estilo(wm.cell(row=2 + r, column=col), '#,##0.00', fill_entrada)
+NOTA_M = get_column_letter(3 + len(CHAVES_MANUAIS))
+wm[f'{NOTA_M}1'] = 'Digite o CUB/m² (R$) de cada mês na coluna do estado (linha do mês AAAAMM). Pode renomear o cabeçalho para outro índice no formato de nível, como CUB_XX.'
+wm[f'{NOTA_M}1'].font = f_sub
+wm.column_dimensions[NOTA_M].width = 80
+wm.row_dimensions[1].height = 34
+quebrar(wm, f'A1:{NOTA_M}1')
 wm.freeze_panes = 'B2'
 wm.column_dimensions['A'].width = 10
 
@@ -291,11 +306,15 @@ for j, chave in enumerate(TODAS):
         wn.cell(row=lr, column=col, value=(
             f'=IF({L_}$4=0,"",IF(INDEX({src},ROW()-7,{L_}$2)<>"",INDEX({src},ROW()-7,{L_}$2),'
             f'IF($A{lr}<{L_}$3,{L_}$6,N({L_}{lr - 1})*(1+{L_}$5))))'))
+        wn.cell(row=lr, column=col).number_format = '#,##0'
+        wn.cell(row=lr, column=col).font = f_normal
 for r in range(N_MESES):
     ano, mes = divmod(N0 + r, 12)
     wn.cell(row=8 + r, column=1, value=ano * 100 + mes + 1)
 wn.freeze_panes = 'B8'
-wn.column_dimensions['A'].width = 22
+wn.column_dimensions['A'].width = 26
+for col in range(2, 2 + len(TODAS)):
+    wn.column_dimensions[get_column_letter(col)].width = 13
 for r in (3, 4):
     for col in range(2, 2 + len(TODAS)):
         wn.cell(row=r, column=col).number_format = '0'
@@ -312,8 +331,8 @@ cols_im = ['Nome do imóvel', 'UF', 'Construtora', 'Valor total do contrato (R$)
            # calculadas
            'chave obra', 'chave pós', 'n base', 'n chaves', 'n venda', 'n fim', 'n contrato', 'último índice obra (n)',
            'último índice pós (n)', 'Valor do contrato corrigido', 'Soma das parcelas (valor-base)', 'Conferência']
-larg_im = [30, 6, 18, 16, 12, 13, 12, 10, 12, 14, 12, 10, 16, 12, 12, 14, 14, 14, 16, 12, 22, 16] + [10] * 9 + [16, 16, 36]
-cabecalho(wim, 1, cols_im, larg_im)
+larg_im = [32, 7, 26, 18, 13, 15, 13, 13, 13, 16, 16, 14, 18, 13, 13, 18, 18, 18, 20, 16, 32, 18] + [10] * 9 + [18, 18, 48]
+cabecalho(wim, 1, cols_im, larg_im, 48)
 fmt_im = [None, None, None, BRL, DATA, None, MES, '0', MES, None, PCT, '0', BRL, DATA, DATA, BRL, BRL, BRL, BRL, BRL, None, BRL]
 for r in range(2, 2 + N_IMOVEIS):
     for col, fmt in enumerate(fmt_im, start=1):
@@ -343,6 +362,8 @@ validar(wim, f'J2:J{1 + N_IMOVEIS}', V_POS)
 validar(wim, f'U2:U{1 + N_IMOVEIS}', V_ISENCAO)
 for letra in ['W', 'X', 'Y', 'Z', 'AA', 'AB', 'AC', 'AD', 'AE']:
     wim.column_dimensions[letra].hidden = True
+for faixa in ('A2:A', 'C2:C', 'AH2:AH'):
+    quebrar(wim, f'{faixa}{1 + N_IMOVEIS}')
 wim.freeze_panes = 'B2'
 wim.conditional_formatting.add(f'AH2:AH{1 + N_IMOVEIS}', FormulaRule(formula=['AND(AH2<>"",AH2<>"OK")'], font=Font(color='C62F30', bold=True)))
 
@@ -362,7 +383,7 @@ cols_p_aux = ['linha imóvel', 'n venc', 'defasagem', 'n base', 'n chaves', 'cha
               'L obra base', 'L obra venc', 'L pós chaves', 'L pós venc', 'n alvo fim', 'L obra fim', 'L pós fim', 'fator venc',
               'fator fim', 'valor até o fim', 'estimada', 'data venc (dia)', 'pago', 'n fluxo', 'data fluxo', 'chave alerta',
               'fluxo TIR', 't anos', 'fator CDI', 'CDI bruto', 'CDI líquido']
-cabecalho(wp, 1, cols_p + cols_p_aux, [30, 14, 12, 15, 11, 12, 15, 24, 26, 17, 12, 15, 9] + [11] * len(cols_p_aux))
+cabecalho(wp, 1, cols_p + cols_p_aux, [32, 17, 13, 18, 14, 13, 18, 32, 32, 19, 24, 18, 10] + [11] * len(cols_p_aux), 48)
 fmt_p = [None, None, MES, BRL, None, DATA, BRL, None, None]
 ANL = 'Análise!'
 for r in range(2, 2 + N_PARCELAS):
@@ -418,6 +439,8 @@ validar(wp, f'B2:B{1 + N_PARCELAS}', V_TIPOS)
 validar(wp, f'E2:E{1 + N_PARCELAS}', V_SIMNAO)
 for col in range(14, 14 + len(cols_p_aux)):
     wp.column_dimensions[get_column_letter(col)].hidden = True
+for faixa in ('A2:A', 'H2:H'):
+    quebrar(wp, f'{faixa}{1 + N_PARCELAS}')
 wp.freeze_panes = 'D2'
 faixa_status = f'K2:K{1 + N_PARCELAS}'
 for texto, cor, fundo in [('Pago', '006C10', 'E6F4E8'), ('Em aberto', 'C62F30', 'FDE9E9'), ('Estimada', '1D4F86', 'EAF2FB'),
@@ -451,7 +474,7 @@ for i, (tipo, venc, valor, corrige, desc) in enumerate(exemplo):
 # ================= Custos =================
 wcu = wb.create_sheet('Custos', 3)
 cabecalho(wcu, 1, ['Imóvel', 'Data', 'Categoria', 'Descrição', 'Valor (R$)', 'Abate no IR?', 'fluxo TIR', 't anos', 'fator CDI', 'CDI bruto', 'CDI líquido'],
-          [30, 12, 24, 30, 15, 12, 10, 10, 10, 10, 10])
+          [32, 13, 30, 40, 18, 14, 10, 10, 10, 10, 10])
 for r in range(2, 2 + N_CUSTOS):
     for col, fmt in enumerate([None, DATA, None, None, BRL, None], start=1):
         estilo(wcu.cell(row=r, column=col), fmt, fill_entrada)
@@ -475,13 +498,18 @@ wcu.freeze_panes = 'B2'
 wcu['A2'], wcu['B2'], wcu['C2'], wcu['E2'], wcu['F2'] = ex['A'], dt.date(2025, 10, 20), 'Taxa de assessoria / SATI', 2500, 'Não'
 wcu['M1'] = 'Abate no IR: marque "Sim" para ITBI, escritura, registro, corretagem da compra e reforma (com comprovante).'
 wcu['M1'].font = f_sub
+wcu.column_dimensions['L'].width = 3
+wcu.column_dimensions['M'].width = 70
+quebrar(wcu, 'M1:M1')
+for faixa in ('A2:A', 'D2:D'):
+    quebrar(wcu, f'{faixa}{1 + N_CUSTOS}')
 
 # ================= Análise e IR =================
 wa = wb.create_sheet('Análise', 4)
 wa.title = 'Análise'
 wa.sheet_view.showGridLines = False
-wa.column_dimensions['A'].width = 44
-wa.column_dimensions['B'].width = 22
+wa.column_dimensions['A'].width = 60
+wa.column_dimensions['B'].width = 44
 wa.column_dimensions['C'].width = 4
 wa.column_dimensions['D'].width = 4
 wa['A1'] = 'Análise do investimento e IR na venda'
@@ -560,6 +588,10 @@ for linha, rot, formula, fmt, negrito in res:
     estilo(c, fmt, fill_calc, f_negrito if negrito else f_normal)
 wa['A39'] = 'O IR é estimativa para pessoa física residente; confirme com um contador. Venda antes das chaves (repasse): confirme se a isenção dos 180 dias se aplica.'
 wa['A39'].font = f_sub
+wa.merge_cells('A39:B39')
+quebrar(wa, 'A39:A39')
+wa.row_dimensions[39].height = 34
+quebrar(wa, 'B3:B3')
 # TIR por bisseção (H:K) — funciona com datas irregulares e ignora linhas vazias
 wa['H1'] = 'cálculo da TIR (não editar)'
 wa['H1'].font = f_sub
@@ -577,7 +609,7 @@ for k in range(46):
     wa[f'J{r}'] = f'=(H{r}+I{r})/2'
     wa[f'L{r}'] = '=' + npv(f'J{r}')
 wa['K52'] = '=J51'
-for col in 'HIJKL':
+for col in 'EFHIJKL':
     wa.column_dimensions[col].hidden = True
 
 # ================= Previsão =================
@@ -588,8 +620,11 @@ wpv['A1'].font = f_titulo
 wpv['A3'] = 'Imóvel'
 estilo(wpv['B3'], None, fill_entrada)
 wpv['B3'] = 'Todos'
+wpv.merge_cells('B3:D3')
+estilo(wpv['C3'], None, fill_entrada)
+estilo(wpv['D3'], None, fill_entrada)
 validar(wpv, 'B3', V_IMOVEIS_TODOS)
-cabecalho(wpv, 5, ['Mês'] + TIPOS + ['Total do mês', 'Acumulado', 'Índice', 'n'], [12, 14, 14, 14, 14, 14, 14, 15, 15, 12, 8])
+cabecalho(wpv, 5, ['Mês'] + TIPOS + ['Total do mês', 'Acumulado', 'Índice', 'n'], [12, 17, 17, 17, 17, 17, 17, 18, 18, 13, 8])
 for k in range(36):
     r = 6 + k
     wpv[f'A{r}'] = f'=DATE(YEAR(Configurações!$B$3),MONTH(Configurações!$B$3)+{k},1)'
@@ -602,9 +637,9 @@ for k in range(36):
         estilo(wpv[f'{col}{r}'], BRL_OCULTA_ZERO, fill_calc)
     wpv[f'H{r}'] = f'=SUM(B{r}:G{r})'
     wpv[f'I{r}'] = f'=H{r}' if k == 0 else f'=I{r - 1}+H{r}'
-    wpv[f'J{r}'] = (f'=IF(COUNTIFS({P("AJ")},$K{r},{P("K")},"Estimada",{P("A")},IF($B$3="Todos","*",$B$3))>0,"Estimado","Publicado")')
+    wpv[f'J{r}'] = (f'=IF(H{r}=0,"",IF(COUNTIFS({P("AJ")},$K{r},{P("K")},"Estimada",{P("A")},IF($B$3="Todos","*",$B$3))>0,"Estimado","Publicado"))')
     for col in 'HIJ':
-        estilo(wpv[f'{col}{r}'], BRL if col != 'J' else None, fill_calc, f_negrito if col == 'H' else f_normal)
+        estilo(wpv[f'{col}{r}'], {'H': BRL_OCULTA_ZERO, 'I': BRL, 'J': None}[col], fill_calc, f_negrito if col == 'H' else f_normal)
 wpv.column_dimensions['K'].hidden = True
 graf = BarChart()
 graf.type, graf.grouping, graf.overlap = 'col', 'stacked', 100
@@ -656,8 +691,9 @@ for r, fmt in ((13, PCT_AM), (14, PCT_AM), (15, BRL)):
     estilo(wf.cell(row=r, column=2), fmt, fill_calc)
 wf['A16'] = 'Juros sugeridos: média do crédito imobiliário em out/2026 (Banco Central, série 20774). Seguros e tarifa: referências, troque pelos da proposta.'
 wf['A16'].font = f_sub
-wf.column_dimensions['A'].width = 52
-wf.column_dimensions['B'].width = 18
+wf.column_dimensions['A'].width = 56
+wf.column_dimensions['B'].width = 19
+wf.column_dimensions['C'].width = 16
 # comparação
 wf['D3'], wf['E3'], wf['F3'] = 'Comparação', 'SAC', 'Price'
 for c in (wf['D3'], wf['E3'], wf['F3']):
@@ -679,18 +715,19 @@ for linha, rot, fs, fp, fmt in comp:
     estilo(wf.cell(row=linha, column=5, value=fs), fmt, fill_calc)
     estilo(wf.cell(row=linha, column=6, value=fp), fmt, fill_calc)
 wf.column_dimensions['D'].width = 34
-wf.column_dimensions['E'].width = 16
-wf.column_dimensions['F'].width = 16
+wf.column_dimensions['E'].width = 19
+wf.column_dimensions['F'].width = 19
 # tabelas mês a mês
 cab_t = ['Mês', 'Saldo corrigido', 'Juros', 'Amortização', 'Seguros + tarifa', 'Extra', 'Parcela', 'Desembolso', 'Saldo final', 'Fluxo CET']
 for i, t in enumerate(cab_t):
     for base, nome in ((1, 'SAC'), (11, 'Price')):
         c = wf.cell(row=LIN0 - 2, column=base + i, value=f'{t} ({nome})' if i == 0 else t)
         c.font, c.fill = f_cab, fill_cab
-        c.alignment = Alignment(wrap_text=True)
+        c.alignment = Alignment(wrap_text=True, vertical='center', horizontal=('center' if base == 11 else 'left') if i == 0 else 'right')
 wf.row_dimensions[LIN0 - 2].height = 30
 wf['J19'] = '=-B3'
 wf['T19'] = '=-B3'
+wf.row_dimensions[19].hidden = True   # só o fluxo inicial do CET
 for k in range(420):
     r = LIN0 + k
     for base, price in ((0, False), (10, True)):
@@ -698,6 +735,8 @@ for k in range(420):
         A, B, Cc, D, E, F, G, H, I, J = (col(i) for i in range(1, 11))
         ant = '$B$3' if k == 0 else f'{I}{r - 1}'
         wf[f'{A}{r}'] = k + 1
+        wf[f'{A}{r}'].font = f_normal
+        wf[f'{A}{r}'].alignment = Alignment(horizontal='center' if price else 'left')
         wf[f'{B}{r}'] = f'=IF(OR({A}{r}>$B$5,{ant}<=0.005),0,{ant}*(1+$B$13))'
         wf[f'{Cc}{r}'] = f'={B}{r}*$B$14'
         amort = f'$B$15*(1+$B$13)^{A}{r}-{Cc}{r}' if price else f'$B$3/$B$5*(1+$B$13)^{A}{r}'
@@ -712,7 +751,7 @@ for k in range(420):
             wf[f'{x}{r}'].number_format = BRL_OCULTA_ZERO
             wf[f'{x}{r}'].font = f_normal
 for letra in 'GHIJKLMNOPQRST':
-    wf.column_dimensions[letra].width = max(wf.column_dimensions[letra].width or 0, 14)
+    wf.column_dimensions[letra].width = max(wf.column_dimensions[letra].width or 0, 17)
 wf.column_dimensions['J'].hidden = True
 wf.column_dimensions['T'].hidden = True
 gf = LineChart()
@@ -757,7 +796,10 @@ for col, rot, formula in kpis:
     a.value, a.font, a.fill = rot, Font(name=FONTE, size=9, color='5F6670'), fill_kpi
     v = wpa[f'{col}5']
     v.value, v.font, v.fill, v.number_format = formula, f_kpi, fill_kpi, BRL0
-    wpa.column_dimensions[col].width = 26
+    wpa.column_dimensions[col].width = 32 if col in 'AB' else 28
+    a.alignment = v.alignment = Alignment(horizontal='left', vertical='center')
+wpa.column_dimensions['G'].width = 20
+wpa.column_dimensions['H'].width = 48
 wpa.row_dimensions[5].height = 26
 cabecalho(wpa, 8, ['Imóvel', 'Pago', 'A pagar (previsto)', 'Saldo devedor hoje', '% pago', 'Próximo vencimento', 'Valor de mercado', 'Situação'])
 for i in range(N_IMOVEIS):
@@ -771,9 +813,11 @@ for i in range(N_IMOVEIS):
     wpa[f'E{r}'] = f'={vazio}IF(B{r}+C{r}=0,0,B{r}/(B{r}+C{r})))'
     wpa[f'F{r}'] = f'={vazio}IF(_xlfn.MINIFS({P("AH")},{P("A")},{nome},{P("K")},"<>Pago",{P("K")},"<>Transferida")=0,"",_xlfn.MINIFS({P("AH")},{P("A")},{nome},{P("K")},"<>Pago",{P("K")},"<>Transferida")))'
     wpa[f'G{r}'] = f'={vazio}IF(N(Imóveis!M{2 + i})>0,Imóveis!M{2 + i},N(Imóveis!AF{2 + i})))'
-    wpa[f'H{r}'] = f'={vazio}IF(Imóveis!O{2 + i}<>"","Vendido",IF(Imóveis!AH{2 + i}="OK","Em dia",Imóveis!AH{2 + i})))'
+    wpa[f'H{r}'] = f'={vazio}IF(Imóveis!O{2 + i}<>"","Vendido",IF(Imóveis!AH{2 + i}<>"OK",Imóveis!AH{2 + i},IF(COUNTIFS({P("A")},{nome},{P("K")},"Em aberto")>0,"Parcela em aberto","Em dia"))))'
     for col, fmt in zip('ABCDEFGH', [None, BRL, BRL, BRL, '0%', DATA, BRL, None]):
         estilo(wpa[f'{col}{r}'], fmt)
+quebrar(wpa, f'A9:A{8 + N_IMOVEIS}')
+quebrar(wpa, f'H9:H{8 + N_IMOVEIS}')
 lin_v = 11 + N_IMOVEIS
 wpa[f'A{lin_v - 1}'] = 'Próximos vencimentos e parcelas em aberto'
 wpa[f'A{lin_v - 1}'].font = Font(name=FONTE, size=12, bold=True, color=AZUL)
@@ -786,6 +830,7 @@ for k in range(15):
     wpa[f'A{r}'], wpa[f'B{r}'], wpa[f'C{r}'], wpa[f'D{r}'], wpa[f'E{r}'] = pega('AH'), pega('A'), pega('B'), pega('J'), pega('K')
     for col, fmt in zip('ABCDE', [DATA, None, None, BRL, None]):
         estilo(wpa[f'{col}{r}'], fmt)
+quebrar(wpa, f'B{lin_v + 1}:B{lin_v + 15}')
 wpa.conditional_formatting.add(f'E{lin_v + 1}:E{lin_v + 15}', CellIsRule(operator='equal', formula=['"Em aberto"'], font=Font(color='C62F30', bold=True)))
 wpa.conditional_formatting.add(f'H9:H{8 + N_IMOVEIS}', FormulaRule(formula=['AND(H9<>"",H9<>"Em dia",H9<>"Vendido")'], font=Font(color='C62F30', bold=True)))
 

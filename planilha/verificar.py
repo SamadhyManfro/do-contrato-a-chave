@@ -47,7 +47,7 @@ for r in range(2, 60):
         mostradas += 1
 print('--- Níveis (taxas)')
 n = wb['Níveis']
-for col in range(2, 34):
+for col in range(2, 35):
     chave = n.cell(1, col).value
     if chave in ('CUB_SC', 'IGPM', 'CDI', 'TR', 'CUB_SP'):
         print(f'  {chave}: último={n.cell(4, col).value} taxa={n.cell(5, col).value}')
