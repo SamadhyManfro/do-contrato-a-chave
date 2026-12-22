@@ -1397,7 +1397,7 @@ function viewRemessas() {
   const nome = (id) => d.imoveis.find(p => p.id === id)?.nome || '';
   return [
     pageHead('Remessas em euro', 'Quanto você enviou em euros, quanto recebeu em reais e a que cotação'),
-    h('div', { class: 'tiles' },
+    h('div', { class: 'page-body' }, h('div', { class: 'tiles' },
       tile('Total enviado', eur(s.eur), `${s.lista.length} remessa(s)`),
       tile('Total recebido', brl(s.brl)),
       tile('Sua cotação média', cotacao(s.cotacao), 'Reais recebidos ÷ euros enviados'),
@@ -1416,7 +1416,7 @@ function viewRemessas() {
           h('button', { class: 'btn sm ghost danger', title: 'Excluir', onclick: () => confirmar('Excluir esta remessa?', () => { d.remessas = d.remessas.filter(x => x.id !== r.id); commit(); }) }, '✕')))) :
         h('tr', null, h('td', { colspan: 9, class: 'muted' }, 'Nenhuma remessa cadastrada.'))),
       s.lista.length ? h('tfoot', null, h('tr', { class: 'row-sum' }, h('td', null, 'Total'), h('td', { class: 'num' }, eur(s.eur)), h('td', { class: 'num' }, brl(s.brl)), h('td', { class: 'num' }, cotacao(s.cotacao)), h('td', { colspan: 5 }))) : null)),
-    h('p', { class: 'small muted' }, 'As remessas são só um registro: não mudam as parcelas pagas nem o lucro dos imóveis.'),
+    h('p', { class: 'small muted' }, 'As remessas são só um registro: não mudam as parcelas pagas nem o lucro dos imóveis.')),
   ];
 }
 
