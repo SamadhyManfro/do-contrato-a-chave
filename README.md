@@ -33,7 +33,7 @@ Painel, Imóveis, Parcelas (correção automática), Previsão com gráfico, Cus
 4. Se aparecer o aviso de dados externos na aba Índices, clique em **Permitir acesso**.
 
 Os índices chegam pela fórmula `IMPORTDATA`, lendo [`indices/indices.csv`](indices/indices.csv). Esse arquivo é atualizado todo dia pela tarefa [`.github/workflows/indices.yml`](.github/workflows/indices.yml) (aba **Actions** do GitHub), que roda `scripts/gerar-indices.mjs`.
-Para regerar a planilha: `python planilha/gerar_planilha.py` (e `--teste` + `python planilha/verificar.py` para conferir as fórmulas no LibreOffice).
+Para regerar a planilha: `python planilha/gerar_planilha.py` (e `--teste` + `python planilha/verificar.py` para conferir as fórmulas no ONLYOFFICE).
 
 ### Ligar o app à planilha
 Em **Configurações → Planilha do Google**, o app envia sozinho tudo o que você edita para a sua planilha (só de ida). Ele gera um código com uma chave secreta, que você cola em **Extensões → Apps Script** e publica como **App da Web** (executar como: Eu; acesso: Qualquer pessoa). A planilha pode ficar **Restrita**. O código só alcança a planilha onde foi colado, e o endereço e a chave ficam em `planilha.json`, na pasta de dados, fora dos backups e do repositório.

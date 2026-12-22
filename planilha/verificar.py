@@ -1,22 +1,19 @@
-"""Recalcula a planilha de teste no LibreOffice (Windows) e lista erros de fórmula e valores-chave.
+"""Recalcula a planilha de teste no ONLYOFFICE (Windows) e lista erros de fórmula e valores-chave.
 Uso: python planilha/verificar.py"""
 import os
-import subprocess
 import sys
 import tempfile
 
 from openpyxl import load_workbook
 
-SOFFICE = r'C:\Program Files\LibreOffice\program\soffice.exe'
+from recalcular import recalcular
+
+sys.stdout.reconfigure(encoding='utf-8')
 AQUI = os.path.dirname(os.path.abspath(__file__))
 ENTRADA = os.path.join(AQUI, 'Do-Contrato-a-Chave-TESTE.xlsx')
 saida_dir = os.path.join(tempfile.gettempdir(), 'dcc-recalc')
 os.makedirs(saida_dir, exist_ok=True)
-perfil = 'file:///' + os.path.join(saida_dir, 'perfil').replace('\\', '/')
-subprocess.run([SOFFICE, f'-env:UserInstallation={perfil}', '--headless', '--norestore',
-                '--convert-to', 'xlsx:Calc MS Excel 2007 XML', '--outdir', saida_dir, ENTRADA],
-               check=True, capture_output=True, timeout=600)
-calc = os.path.join(saida_dir, os.path.basename(ENTRADA))
+calc = recalcular(ENTRADA, os.path.join(saida_dir, os.path.basename(ENTRADA)))
 wb = load_workbook(calc, data_only=True)
 wf = load_workbook(ENTRADA)  # fórmulas originais, para contar
 erros, total = {}, 0
