@@ -1,0 +1,2 @@
+Este arquivo faz o app guardar os dados nesta pasta (versão portátil).
+Não apague.

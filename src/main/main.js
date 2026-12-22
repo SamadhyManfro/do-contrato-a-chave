@@ -1,0 +1,513 @@
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Notification, nativeTheme } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { randomUUID } = require('crypto');
+const { atualizarIndices, listarSinduscons } = require('./indices');
+
+// Modo de teste automático: SMOKE_DIR=<pasta> usa dados temporários e salva capturas de tela
+app.commandLine.appendSwitch('lang', 'pt-BR'); // campos de data/mês em português
+const SMOKE_DIR = process.env.SMOKE_DIR;
+const APP_NOME = 'Do Contrato à Chave';
+const pkg = require('../../package.json');
+// O app se chamava "Meus Imóveis": a pasta interna continua com esse nome para não perder os dados já salvos
+app.setPath('userData', SMOKE_DIR ? path.join(SMOKE_DIR, 'userdata') : path.join(app.getPath('appData'), 'Meus Imóveis'));
+// Versão portátil: o .exe informa a própria pasta, e os dados ficam ao lado dele.
+// O perfil interno do navegador (cache) continua no computador, fora da nuvem.
+const PORTATIL_DIR = process.env.PORTABLE_EXECUTABLE_DIR;
+// Versão "pasta portátil" (.zip): o arquivo portatil.txt ao lado do programa indica que os dados ficam na própria pasta
+const PASTA_APP = app.isPackaged ? path.dirname(process.execPath) : null;
+const MODO_PASTA = !PORTATIL_DIR && !!PASTA_APP && fs.existsSync(path.join(PASTA_APP, 'portatil.txt'));
+const PORTATIL = !!PORTATIL_DIR || MODO_PASTA;
+const PASTA_LOCAL = app.getPath('userData');
+// pasta ao lado do .exe (a de nome antigo continua valendo se já existir)
+const pastaPortatil = (base) => {
+  const antiga = path.join(base, 'Meus Imoveis - dados');
+  return fs.existsSync(antiga) ? antiga : path.join(base, 'Do Contrato a Chave - dados');
+};
+const DATA_DIR = PORTATIL_DIR ? pastaPortatil(PORTATIL_DIR) : MODO_PASTA ? pastaPortatil(PASTA_APP) : PASTA_LOCAL;
+const LOCK_FILE = path.join(DATA_DIR, 'em-uso.json');
+const DATA_FILE = path.join(DATA_DIR, 'dados.json');
+const ANEXOS_DIR = path.join(DATA_DIR, 'anexos');
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+
+function dadosVazios() {
+  return {
+    versao: 1,
+    settings: {
+      projecao: { modo: 'media12', cenario: 'base', taxasFixas: {} },
+      corretagemPct: 6,
+      mesesPrevisao: 24,
+      sindusconPorUf: {},
+      alertas: { notificar: true, diasMensal: 7, diasGrande: 30 },
+    },
+    indices: {},
+    imoveis: [],
+  };
+}
+
+/** Completa dados antigos ou importados com as opções novas. */
+function comPadroes(d) {
+  const v = dadosVazios();
+  return { ...v, ...d, settings: { ...v.settings, ...d.settings,
+    projecao: { ...v.settings.projecao, ...d.settings?.projecao }, alertas: { ...v.settings.alertas, ...d.settings?.alertas } } };
+}
+
+let mtimeConhecido = 0; // para perceber se outro computador alterou o arquivo (sincronização da nuvem)
+const lerMtime = () => { try { return fs.statSync(DATA_FILE).mtimeMs; } catch { return 0; } };
+
+function carregar() {
+  try {
+    if (!fs.existsSync(DATA_FILE)) return dadosVazios();
+    const d = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    mtimeConhecido = lerMtime();
+    return comPadroes(d);
+  } catch (e) {
+    dialog.showErrorBox('Erro ao abrir os dados', `${e.message}\n\nArquivo: ${DATA_FILE}\nVocê pode restaurar um backup na pasta "backups".`);
+    return dadosVazios();
+  }
+}
+
+let ultimoBackupDia = null;
+function salvar(dados, win = null) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const atual = lerMtime();
+  if (win && mtimeConhecido && atual > mtimeConhecido + 2000) {
+    const escolha = dialog.showMessageBoxSync(win, {
+      type: 'warning', title: 'Dados alterados em outro lugar', noLink: true, cancelId: 0, defaultId: 0,
+      buttons: ['Recarregar os dados do arquivo', 'Manter o que está nesta tela'],
+      message: 'O arquivo de dados mudou enquanto o app estava aberto.',
+      detail: 'Isso acontece quando o app é usado em outro computador e a nuvem sincroniza. Recarregar mostra a versão do arquivo e descarta a última alteração feita aqui. Manter grava esta tela por cima da outra.',
+    });
+    if (escolha === 0) return { recarregar: true };
+  }
+  const tmp = DATA_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(dados, null, 2), 'utf8');
+  fs.renameSync(tmp, DATA_FILE);
+  mtimeConhecido = lerMtime();
+  // um backup por dia, guarda os últimos 30
+  const dia = new Date().toISOString().slice(0, 10);
+  if (ultimoBackupDia !== dia) {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const alvo = path.join(BACKUP_DIR, `dados-${dia}.json`);
+    if (!fs.existsSync(alvo)) fs.copyFileSync(DATA_FILE, alvo);
+    ultimoBackupDia = dia;
+    const arquivos = fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith('dados-')).sort();
+    for (const f of arquivos.slice(0, Math.max(0, arquivos.length - 30))) fs.unlinkSync(path.join(BACKUP_DIR, f));
+  }
+  // backup diário na pasta de nuvem escolhida (se falhar, o salvamento local continua valendo)
+  const nuvem = dados.settings?.backupNuvem;
+  let backupErro = null;
+  if (nuvem?.ativo && nuvem.pasta) {
+    try { backupNuvem(dados, nuvem, false); } catch (e) { backupErro = e.message; }
+  }
+  return { ok: true, backupErro };
+}
+
+// ---------- backup na nuvem ----------
+const PREFIXO_BACKUP = 'do-contrato-a-chave-';
+const PREFIXOS_LIDOS = [PREFIXO_BACKUP, 'meus-imoveis-']; // backups feitos antes da troca de nome
+const ehBackup = (n) => n.endsWith('.json') && PREFIXOS_LIDOS.some(p => n.startsWith(p));
+function backupNuvem(dados, { pasta, manter = 30 }, forcar) {
+  if (!fs.existsSync(pasta)) throw new Error(`Pasta não encontrada: ${pasta}. O Google Drive está aberto?`);
+  const alvo = path.join(pasta, `${PREFIXO_BACKUP}${new Date().toISOString().slice(0, 10)}.json`);
+  if (!forcar && fs.existsSync(alvo)) return null; // já tem o de hoje
+  const tmp = alvo + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(dados, null, 2), 'utf8');
+  fs.renameSync(tmp, alvo);
+  // documentos: cópia incremental (os nomes são únicos e nunca mudam)
+  if (fs.existsSync(ANEXOS_DIR)) fs.cpSync(ANEXOS_DIR, path.join(pasta, 'anexos'), { recursive: true, force: false, errorOnExist: false });
+  const antigos = fs.readdirSync(pasta).filter(n => n.startsWith(PREFIXO_BACKUP) && n.endsWith('.json')).sort();
+  for (const n of antigos.slice(0, Math.max(0, antigos.length - Math.max(1, Number(manter) || 30)))) fs.unlinkSync(path.join(pasta, n));
+  return alvo;
+}
+function statusBackupNuvem(pasta) {
+  if (!pasta) return null;
+  if (!fs.existsSync(pasta)) return { erro: 'Pasta não encontrada. O Google Drive está aberto neste computador?' };
+  const lista = fs.readdirSync(pasta).filter(ehBackup).map(n => ({ n, t: fs.statSync(path.join(pasta, n)).mtimeMs })).sort((a, b) => a.t - b.t);
+  const ult = lista.at(-1);
+  return ult ? { arquivo: ult.n, quando: new Date(ult.t).toISOString() } : { arquivo: null };
+}
+
+// ---------- uso em mais de um computador ----------
+function lerLock() { try { return JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8')); } catch { return null; } }
+function gravarLock() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(LOCK_FILE, JSON.stringify({ computador: os.hostname(), pid: process.pid, batida: Date.now() }));
+  } catch { /* pasta somente leitura: segue sem a trava */ }
+}
+function apagarLock() {
+  const l = lerLock();
+  if (l && l.computador === os.hostname() && l.pid === process.pid) { try { fs.unlinkSync(LOCK_FILE); } catch { } }
+}
+/** Retorna false se o usuário preferir não abrir porque o app está aberto em outro computador. */
+function verificarUsoEmOutroPC() {
+  const l = lerLock();
+  const recente = l && Date.now() - l.batida < 5 * 60 * 1000;
+  if (!SMOKE_DIR && recente && l.computador !== os.hostname()) {
+    const quando = new Date(l.batida).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const escolha = dialog.showMessageBoxSync({
+      type: 'warning', title: APP_NOME, noLink: true, defaultId: 0, cancelId: 0, buttons: ['Sair', 'Abrir mesmo assim'],
+      message: `O app parece estar aberto no computador "${l.computador}".`,
+      detail: `Última atividade às ${quando}. Usar nos dois ao mesmo tempo faz um sobrescrever os dados do outro. Feche lá e espere a nuvem sincronizar, ou abra mesmo assim se tiver certeza de que ele está fechado.`,
+    });
+    if (escolha === 0) return false;
+  }
+  gravarLock();
+  setInterval(gravarLock, 60 * 1000).unref();
+  return true;
+}
+
+/** Primeira vez na versão portátil: oferece trazer os dados que já existem neste computador. */
+function migrarDadosLocais() {
+  const antigo = path.join(PASTA_LOCAL, 'dados.json');
+  if (!PORTATIL || SMOKE_DIR || fs.existsSync(DATA_FILE) || !fs.existsSync(antigo)) return;
+  const escolha = dialog.showMessageBoxSync({
+    type: 'question', title: APP_NOME, noLink: true, defaultId: 0, cancelId: 1, buttons: ['Copiar meus dados', 'Começar vazio'],
+    message: 'Encontrei dados da versão anterior do app neste computador.',
+    detail: `Copiar os imóveis, backups e documentos para a pasta da versão portátil?\n\nDe: ${PASTA_LOCAL}\nPara: ${DATA_DIR}\n\nOs dados originais não são apagados.`,
+  });
+  if (escolha !== 0) return;
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.copyFileSync(antigo, DATA_FILE);
+  for (const pasta of ['anexos', 'backups']) {
+    const de = path.join(PASTA_LOCAL, pasta);
+    if (fs.existsSync(de)) fs.cpSync(de, path.join(DATA_DIR, pasta), { recursive: true });
+  }
+}
+
+function criarJanela() {
+  nativeTheme.themeSource = TEMAS[temaSalvo()] || 'system'; // antes da janela, para não piscar branco no modo escuro
+  const win = new BrowserWindow({
+    width: 1360, height: 860, minWidth: 1000, minHeight: 640,
+    title: APP_NOME,
+    icon: path.join(__dirname, '..', 'renderer', 'icon.png'),
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0e1318' : '#f5f7fa',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true,
+    },
+  });
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  if (SMOKE_DIR) rodarSmoke(win);
+  // medição do tempo de abertura: MEDIR_INICIO=<arquivo> anota quando a tela terminou de carregar e fecha o app
+  if (process.env.MEDIR_INICIO) win.webContents.once('did-finish-load', () => {
+    fs.appendFileSync(process.env.MEDIR_INICIO, `${Date.now()}\n`);
+    setTimeout(() => app.quit(), 500);
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+}
+
+function rodarSmoke(win) {
+  const log = [];
+  win.webContents.on('console-message', (e) => log.push(`[${e.level}] ${e.message}`));
+  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+  const shot = async (nome) => {
+    await wait(700);
+    // a captura às vezes falha quando a janela está coberta; tenta de novo antes de desistir
+    for (let i = 0; i < 4; i++) {
+      try { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(SMOKE_DIR, `${nome}.png`), img.toPNG()); return; }
+      catch (e) { if (i === 3) log.push(`captura ${nome} falhou: ${e.message}`); win.show(); await wait(500); }
+    }
+  };
+  const js = (code) => win.webContents.executeJavaScript(code);
+  win.webContents.once('did-finish-load', async () => {
+    try {
+      await shot('01-vazio');
+      await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Configurações').click()`);
+      await wait(300);
+      await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('imóvel de exemplo')).click()`);
+      // aguarda índices
+      for (let i = 0; i < 120; i++) { await wait(1000); if (!(await js(`!!document.querySelector('.idx-status .spin')`))) break; }
+      await shot('02-resumo');
+      const antes = await js(`document.querySelectorAll('.tiles .tile .value')[1].textContent`);
+      await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Pagar').click()`);
+      await shot('02b-modal-pagar');
+      await js(`[...document.querySelectorAll('dialog button')].find(b => b.textContent === 'Confirmar pagamento').click()`);
+      await wait(400);
+      const depois = await js(`document.querySelectorAll('.tiles .tile .value')[1].textContent`);
+      log.push(`PAGAR: pago antes=${antes} depois=${depois}`);
+      await js(`[...document.querySelectorAll('.tab')].find(b => b.textContent === 'Parcelas').click()`);
+      await wait(200);
+      const n0 = await js(`document.querySelectorAll('tbody tr').length`);
+      await js(`[...document.querySelectorAll('button')].find(b => b.textContent.startsWith('Gerar série')).click()`);
+      await wait(200);
+      await js(`(() => { const d = document.querySelector('dialog'); const s = d.querySelectorAll('select'); s[0].value = 'balao'; s[0].dispatchEvent(new Event('change')); const i = d.querySelectorAll('input'); i[2].value = '10.000,00'; })()`);
+      await shot('02c-modal-serie');
+      await js(`[...document.querySelectorAll('dialog button')].find(b => b.textContent === 'Gerar').click()`);
+      await wait(300);
+      log.push(`SERIE: linhas antes=${n0} depois=${await js(`document.querySelectorAll('tbody tr').length`)}`);
+      for (const [aba, n] of [['Parcelas', '03'], ['Previsão', '04'], ['Custos extras', '05'], ['Análise e venda', '06'], ['Contrato', '07']]) {
+        await js(`[...document.querySelectorAll('.tab')].find(b => b.textContent === ${JSON.stringify(aba)}).click()`);
+        await shot(`${n}-${aba.split(' ')[0].toLowerCase()}`);
+      }
+      await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Painel').click()`);
+      await shot('08-painel');
+      await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Índices').click()`);
+      await shot('09-indices');
+      const clicar = (t, sel = 'button') => js(`[...document.querySelectorAll(${JSON.stringify(sel)})].find(b => b.textContent.trim().startsWith(${JSON.stringify(t)})).click()`);
+      const ir = () => js(`document.querySelector('.ir-total').textContent`);
+      const set = (rotulo, v) => js(`(() => { const c = [...document.querySelectorAll('.field')].find(x => x.querySelector('label')?.textContent === ${JSON.stringify(rotulo)}).querySelector('input,select'); c.value = ${JSON.stringify(v)}; c.dispatchEvent(new Event('change')); })()`);
+      await clicar('Calendário'); await shot('10-calendario');
+      await clicar('Exemplo'); await clicar('Documentos', '.tab'); await wait(200);
+      await clicar('+ Anexar'); await wait(600); await shot('11-documentos');
+      log.push('ANEXO: ' + fs.readdirSync(ANEXOS_DIR, { recursive: true }).join(', '));
+      await clicar('Financiamento', '.tab'); await shot('16-financiamento');
+      await set('Recursos próprios (R$)', '100.000,00'); await wait(200);
+      const numParcelas = () => js(`document.querySelector('.segmented button').textContent`);
+      const saldoTile = () => js(`[...document.querySelectorAll('.tile')].find(t => t.textContent.startsWith('Saldo devedor hoje')).querySelector('.value').textContent`);
+      await clicar('Resumo', '.tab'); await wait(200); const saldoAntes = await saldoTile();
+      await clicar('Financiamento', '.tab'); await wait(200);
+      await js(`document.querySelector('.comparar').scrollIntoView()`); await shot('17-sac-price');
+      await clicar('Incluir financiamento'); await wait(300);
+      await clicar('Resumo', '.tab'); await wait(200); const saldoDepois = await saldoTile();
+      await shot('18-resumo-financiado');
+      await clicar('Parcelas', '.tab'); await wait(200); const comFin = await numParcelas();
+      await clicar('Financiamento', '.tab'); await wait(200);
+      await clicar('Remover do plano'); await wait(200); await clicar('Remover', 'dialog .btn.primary'); await wait(300);
+      await clicar('Parcelas', '.tab'); await wait(200);
+      log.push(`FINANCIAMENTO: saldo hoje antes=${saldoAntes} depois=${saldoDepois}; parcelas com=${comFin} desfeito=${await numParcelas()}`);
+      await clicar('Análise', '.tab'); await wait(200);
+      await set('Vender por (R$)', '900.000,00'); await wait(200);
+      const ir1 = await ir();
+      await set('Isenção', 'reinvestimento'); await wait(200);
+      log.push(`IR: sem isenção=${ir1} com reinvestimento=${await ir()}`);
+      await shot('12-ir');
+      await js(`document.querySelector('.ir-total').scrollIntoView({ block: 'center' })`); await shot('13-ir-detalhe');
+      await clicar('Previsão', '.tab'); await wait(200);
+      await js(`(() => { const s = document.querySelector('.card select'); s.value = '999'; s.dispatchEvent(new Event('change')); })()`); await wait(200);
+      await clicar('Painel'); await shot('14-painel-ate-o-fim');
+      // comentário: abre a Issue preenchida (no teste, grava o endereço em vez de abrir o navegador)
+      await clicar('Enviar comentário'); await wait(200);
+      await js(`(() => { const d = document.querySelector('dialog'); const [tit, msg] = [d.querySelector('input[type=text]'), d.querySelector('textarea')]; tit.value = 'Gráfico por imóvel'; msg.value = 'Seria bom ver o gráfico & a tabela juntos.'; })()`);
+      await shot('19-comentario');
+      await clicar('Abrir no GitHub', 'dialog button'); await wait(300);
+      log.push('COMENTARIO: ' + (fs.existsSync(path.join(SMOKE_DIR, 'comentario.txt')) ? decodeURIComponent(fs.readFileSync(path.join(SMOKE_DIR, 'comentario.txt'), 'utf8')).replace(/\n/g, ' / ') : 'não abriu'));
+      await clicar('Configurações'); await wait(200);
+      await clicar('Escolher pasta'); await wait(300);
+      await js(`(() => { const c = [...document.querySelectorAll('label.check')].find(l => l.textContent.includes('Backup automático')).querySelector('input'); c.checked = true; c.dispatchEvent(new Event('change')); })()`); await wait(300);
+      await clicar('Fazer backup agora'); await wait(800);
+      const nuvem = path.join(SMOKE_DIR, 'nuvem');
+      log.push('NUVEM: ' + fs.readdirSync(nuvem, { recursive: true }).filter(n => !n.endsWith('.tmp')).sort().join(', ') + ' | status: ' + await js(`document.querySelector('.backup-status').textContent`));
+      await shot('15-config');
+      // exportar com documentos, apagar tudo (como num computador novo) e importar de volta
+      await clicar('Exportar backup'); await wait(800);
+      const exp = path.join(SMOKE_DIR, 'export');
+      log.push('EXPORT: ' + fs.readdirSync(exp, { recursive: true }).join(', '));
+      fs.rmSync(ANEXOS_DIR, { recursive: true, force: true });
+      await clicar('Exemplo'); await clicar('Contrato', '.tab'); await wait(200);
+      await clicar('Excluir imóvel'); await wait(200); await clicar('Excluir', 'dialog .btn.primary'); await wait(800);
+      const semDados = await js(`document.querySelectorAll('#sidebar .nav-item .sub').length`);
+      await clicar('Configurações'); await wait(200);
+      await clicar('Importar backup'); await wait(200); await clicar('Importar', 'dialog .btn.primary'); await wait(1200);
+      await clicar('Exemplo'); await clicar('Documentos', '.tab'); await wait(300);
+      const docs = await js(`[...document.querySelectorAll('tbody tr td:first-child')].map(t => t.textContent).join(',')`);
+      await clicar('boleto.pdf', 'tbody .link'); await wait(500);
+      log.push(`IMPORT: imóveis apagados (itens na lateral=${semDados}), depois do import documentos=${docs}, anexos no disco=${fs.readdirSync(ANEXOS_DIR, { recursive: true }).length}, erro ao abrir=${await js(`document.getElementById('toast').classList.contains('show') ? document.getElementById('toast').textContent : 'nenhum'`)}`);
+      await clicar('Configurações'); await wait(200);
+      // editar um campo e clicar em outro lugar não pode perder o clique nem o foco
+      await clicar('Exemplo'); await clicar('Contrato', '.tab'); await wait(300);
+      const centro = (expr) => js(`(() => { const r = (${expr}).getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; })()`);
+      const mouse = async ([x, y]) => { for (const type of ['mouseDown', 'mouseUp']) { win.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 }); await wait(60); } };
+      await mouse(await centro(`document.querySelector('.card input')`));
+      await win.webContents.insertText('X');
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' }); await wait(300);
+      log.push('FOCO após Tab: ' + await js(`document.activeElement.closest('.field')?.querySelector('label').textContent`));
+      await win.webContents.insertText('Y');
+      await mouse(await centro(`[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Parcelas')`)); await wait(300);
+      log.push('CLIQUE após editar: aba=' + await js(`document.querySelector('.tab.active').textContent`));
+      // modo escuro: troca o tema em Configurações e fotografa as telas principais
+      await clicar('Configurações'); await wait(200);
+      await set('Tema', 'escuro'); await wait(600);
+      log.push('TEMA escuro ativo: ' + await js(`matchMedia('(prefers-color-scheme: dark)').matches`));
+      await shot('20-escuro-config');
+      await clicar('Painel'); await shot('21-escuro-painel');
+      await clicar('Exemplo'); await clicar('Resumo', '.tab'); await shot('22-escuro-resumo');
+      await clicar('Parcelas', '.tab'); await shot('23-escuro-parcelas');
+      await clicar('Análise', '.tab'); await shot('24-escuro-analise');
+      await clicar('Calendário'); await shot('25-escuro-calendario');
+      await clicar('Exemplo'); await clicar('Pagar'); await shot('26-escuro-modal');
+      await js(`document.querySelector('dialog').close()`);
+      // modo claro forçado (mesmo com o Windows no escuro)
+      await clicar('Configurações'); await wait(200);
+      await set('Tema', 'claro'); await wait(600);
+      log.push('TEMA claro ativo: ' + !(await js(`matchMedia('(prefers-color-scheme: dark)').matches`)));
+      await shot('27-claro-config');
+      await clicar('Painel'); await shot('28-claro-painel');
+      await clicar('Exemplo'); await clicar('Resumo', '.tab'); await shot('29-claro-resumo');
+      await clicar('Pagar'); await shot('30-claro-modal');
+    } catch (e) { log.push('SMOKE ERROR ' + e.stack); }
+    fs.writeFileSync(path.join(SMOKE_DIR, 'console.log'), log.join('\n'));
+    app.quit();
+  });
+}
+
+ipcMain.handle('dados:carregar', () => carregar());
+ipcMain.handle('dados:salvar', (e, dados) => salvar(dados, BrowserWindow.fromWebContents(e.sender)));
+// usado ao fechar a janela, para não perder a última alteração
+ipcMain.on('dados:salvarSync', (_e, dados) => { try { salvar(dados); _e.returnValue = true; } catch { _e.returnValue = false; } });
+ipcMain.handle('dados:info', () => ({ arquivo: DATA_FILE, portatil: PORTATIL, modoPasta: MODO_PASTA, pastaDados: path.basename(DATA_DIR), versao: pkg.version, repositorio: repositorioGitHub(), sistema: `Windows ${os.release()}` }));
+
+// ---------- comentários: abrem uma Issue já preenchida no repositório do GitHub ----------
+// O app não guarda nenhuma senha: quem comenta envia com a própria conta do GitHub.
+function repositorioGitHub() {
+  const url = pkg.repository?.url || (SMOKE_DIR ? 'https://github.com/usuario-teste/do-contrato-a-chave' : '');
+  const m = String(url).match(/github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/i);
+  return m ? m[1] : null;
+}
+// tema: o app ajusta o tema do sistema para a janela, e o CSS acompanha (prefers-color-scheme)
+const TEMAS = { sistema: 'system', claro: 'light', escuro: 'dark' };
+ipcMain.handle('app:tema', (_e, tema) => { nativeTheme.themeSource = TEMAS[tema] || 'system'; return nativeTheme.shouldUseDarkColors; });
+function temaSalvo() {
+  try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')).settings?.tema || 'sistema'; } catch { return 'sistema'; }
+}
+
+ipcMain.handle('comentario:abrir', async (_e, url) => {
+  const repo = repositorioGitHub();
+  if (!repo || !String(url).startsWith(`https://github.com/${repo}/issues/new?`)) throw new Error('Endereço de comentário inválido');
+  if (SMOKE_DIR) { fs.writeFileSync(path.join(SMOKE_DIR, 'comentario.txt'), url); return; }
+  await shell.openExternal(url);
+});
+ipcMain.handle('backup:escolherPasta', async (e) => {
+  if (SMOKE_DIR) { const p = path.join(SMOKE_DIR, 'nuvem'); fs.mkdirSync(p, { recursive: true }); return p; }
+  const { canceled, filePaths } = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+    title: 'Pasta do backup na nuvem (ex.: dentro do Google Drive)', properties: ['openDirectory', 'createDirectory'],
+  });
+  return canceled ? null : filePaths[0];
+});
+ipcMain.handle('backup:agora', (_e, dados) => backupNuvem(dados, dados.settings.backupNuvem, true));
+ipcMain.handle('backup:status', (_e, pasta) => statusBackupNuvem(pasta));
+ipcMain.handle('dados:caminho', () => DATA_FILE);
+ipcMain.handle('dados:abrirPasta', () => shell.openPath(DATA_DIR));
+
+ipcMain.handle('dados:exportar', async (e, dados) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const { canceled, filePath } = SMOKE_DIR ? { filePath: path.join(SMOKE_DIR, 'export', 'backup.json') } : await dialog.showSaveDialog(win, {
+    title: 'Exportar backup', defaultPath: `${PREFIXO_BACKUP}${new Date().toISOString().slice(0, 10)}.json`,
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (canceled || !filePath) return false;
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(dados, null, 2), 'utf8');
+  // os documentos anexados vão numa pasta ao lado do arquivo
+  if (fs.existsSync(ANEXOS_DIR)) fs.cpSync(ANEXOS_DIR, pastaAnexosDoBackup(filePath), { recursive: true });
+  return filePath;
+});
+
+ipcMain.handle('dados:exportarCsv', async (e, nome, csv) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: 'Exportar planilha (CSV)', defaultPath: nome, filters: [{ name: 'CSV', extensions: ['csv'] }],
+  });
+  if (canceled || !filePath) return false;
+  fs.writeFileSync(filePath, '﻿' + csv, 'utf8'); // BOM para o Excel abrir com acentos
+  return filePath;
+});
+
+ipcMain.handle('dados:importar', async (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const { canceled, filePaths } = SMOKE_DIR ? { filePaths: [process.env.SMOKE_IMPORTAR || path.join(SMOKE_DIR, 'export', 'backup.json')] } : await dialog.showOpenDialog(win, {
+    title: 'Importar backup', filters: [{ name: 'JSON', extensions: ['json'] }], properties: ['openFile'],
+  });
+  if (canceled || !filePaths[0]) return null;
+  const d = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
+  if (!Array.isArray(d.imoveis)) throw new Error('Arquivo não parece um backup deste app');
+  // backup exportado: pasta "<arquivo>-anexos"; backup da nuvem: pasta "anexos" ao lado
+  const anexos = [pastaAnexosDoBackup(filePaths[0]), path.join(path.dirname(filePaths[0]), 'anexos')].find(p => fs.existsSync(p));
+  if (anexos) fs.cpSync(anexos, ANEXOS_DIR, { recursive: true, force: false, errorOnExist: false });
+  return comPadroes(d);
+});
+
+ipcMain.handle('agenda:exportar', async (e, ics) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: 'Exportar para agenda', defaultPath: 'vencimentos-imoveis.ics', filters: [{ name: 'Agenda (iCalendar)', extensions: ['ics'] }],
+  });
+  if (canceled || !filePath) return false;
+  fs.writeFileSync(filePath, ics, 'utf8');
+  return filePath;
+});
+
+// ---------- anexos ----------
+// Só documentos e imagens: o app nunca copia nem abre executáveis.
+const EXT_ANEXOS = ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'heic', 'doc', 'docx', 'xls', 'xlsx', 'odt', 'ods', 'csv', 'txt', 'xml'];
+function pastaAnexosDoBackup(arquivo) { return arquivo.replace(/\.json$/i, '') + '-anexos'; }
+function caminhoAnexo(imovelId, arquivo) {
+  if (!/^[a-z0-9]+$/i.test(imovelId) || !/^[a-f0-9-]+\.[a-z0-9]+$/i.test(arquivo)) throw new Error('Tipo de arquivo não permitido');
+  if (!EXT_ANEXOS.includes(path.extname(arquivo).slice(1).toLowerCase())) throw new Error('Tipo de arquivo não permitido');
+  return path.join(ANEXOS_DIR, imovelId, arquivo);
+}
+ipcMain.handle('anexos:adicionar', async (e, imovelId) => {
+  let arquivos;
+  if (SMOKE_DIR) arquivos = [path.join(SMOKE_DIR, 'boleto.pdf')];
+  else {
+    const res = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+      title: 'Anexar documentos', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Documentos e imagens', extensions: EXT_ANEXOS }],
+    });
+    if (res.canceled) return [];
+    arquivos = res.filePaths;
+  }
+  const lista = arquivos.map(origem => {
+    const arquivo = randomUUID() + path.extname(origem).toLowerCase();
+    return { origem, arquivo, destino: caminhoAnexo(imovelId, arquivo) }; // valida todos antes de copiar
+  });
+  return lista.map(({ origem, arquivo, destino }) => {
+    fs.mkdirSync(path.dirname(destino), { recursive: true });
+    fs.copyFileSync(origem, destino);
+    return { arquivo, nome: path.basename(origem), tamanho: fs.statSync(destino).size };
+  });
+});
+ipcMain.handle('anexos:abrir', async (_e, imovelId, arquivo) => {
+  const alvo = caminhoAnexo(imovelId, arquivo);
+  if (!fs.existsSync(alvo)) throw new Error('Arquivo não encontrado neste computador');
+  if (SMOKE_DIR) return; // no teste não abre o leitor de PDF
+  const erro = await shell.openPath(alvo);
+  if (erro) throw new Error(erro);
+});
+ipcMain.handle('anexos:remover', async (_e, imovelId, arquivo) => {
+  const alvo = caminhoAnexo(imovelId, arquivo);
+  if (fs.existsSync(alvo)) await shell.trashItem(alvo); // vai para a Lixeira do Windows
+});
+
+// ---------- notificações e início com o Windows ----------
+ipcMain.handle('alertas:notificar', (e, titulo, corpo) => {
+  if (SMOKE_DIR || !Notification.isSupported()) return false;
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const n = new Notification({ title: titulo, body: corpo });
+  n.on('click', () => { if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
+  n.show();
+  return true;
+});
+const itemLogin = { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: app.isPackaged ? [] : [`"${app.getAppPath()}"`] };
+ipcMain.handle('app:inicioAuto', (_e, ligar) => {
+  if (typeof ligar === 'boolean' && !SMOKE_DIR) app.setLoginItemSettings({ ...itemLogin, openAtLogin: ligar });
+  return app.getLoginItemSettings(itemLogin).openAtLogin;
+});
+
+ipcMain.handle('indices:atualizar', (_e, chaves, existentes, sindusconPorUf) => atualizarIndices(chaves, existentes, sindusconPorUf));
+ipcMain.handle('indices:sinduscons', async (_e, uf) => (await listarSinduscons(uf)).opcoes);
+
+// Uma janela só: duas cópias abertas sobrescreveriam os dados uma da outra
+if (!app.requestSingleInstanceLock()) app.exit(0);
+app.on('second-instance', () => {
+  const [win] = BrowserWindow.getAllWindows();
+  if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+});
+if (process.platform === 'win32') app.setAppUserModelId(process.execPath); // necessário para notificações
+
+app.whenReady().then(() => {
+  if (!verificarUsoEmOutroPC()) return app.quit();
+  migrarDadosLocais();
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'Arquivo', submenu: [{ role: 'quit', label: 'Sair' }] },
+    { label: 'Editar', submenu: [{ role: 'undo', label: 'Desfazer' }, { role: 'redo', label: 'Refazer' }, { type: 'separator' }, { role: 'cut', label: 'Recortar' }, { role: 'copy', label: 'Copiar' }, { role: 'paste', label: 'Colar' }, { role: 'selectAll', label: 'Selecionar tudo' }] },
+    { label: 'Exibir', submenu: [{ role: 'reload', label: 'Recarregar' }, { role: 'toggleDevTools', label: 'Ferramentas do desenvolvedor' }, { type: 'separator' }, { role: 'resetZoom', label: 'Tamanho normal' }, { role: 'zoomIn', label: 'Aumentar' }, { role: 'zoomOut', label: 'Diminuir' }] },
+  ]));
+  criarJanela();
+});
+app.on('window-all-closed', () => app.quit());
+app.on('will-quit', apagarLock);

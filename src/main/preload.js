@@ -1,0 +1,26 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  carregar: () => ipcRenderer.invoke('dados:carregar'),
+  salvar: (dados) => ipcRenderer.invoke('dados:salvar', dados),
+  caminho: () => ipcRenderer.invoke('dados:caminho'),
+  info: () => ipcRenderer.invoke('dados:info'),
+  tema: (tema) => ipcRenderer.invoke('app:tema', tema),
+  abrirComentario: (url) => ipcRenderer.invoke('comentario:abrir', url),
+  salvarAgora: (dados) => ipcRenderer.sendSync('dados:salvarSync', dados),
+  escolherPastaBackup: () => ipcRenderer.invoke('backup:escolherPasta'),
+  backupAgora: (dados) => ipcRenderer.invoke('backup:agora', dados),
+  statusBackup: (pasta) => ipcRenderer.invoke('backup:status', pasta),
+  abrirPasta: () => ipcRenderer.invoke('dados:abrirPasta'),
+  exportar: (dados) => ipcRenderer.invoke('dados:exportar', dados),
+  exportarCsv: (nome, csv) => ipcRenderer.invoke('dados:exportarCsv', nome, csv),
+  importar: () => ipcRenderer.invoke('dados:importar'),
+  exportarAgenda: (ics) => ipcRenderer.invoke('agenda:exportar', ics),
+  anexar: (imovelId) => ipcRenderer.invoke('anexos:adicionar', imovelId),
+  abrirAnexo: (imovelId, arquivo) => ipcRenderer.invoke('anexos:abrir', imovelId, arquivo),
+  removerAnexo: (imovelId, arquivo) => ipcRenderer.invoke('anexos:remover', imovelId, arquivo),
+  notificar: (titulo, corpo) => ipcRenderer.invoke('alertas:notificar', titulo, corpo),
+  inicioAuto: (ligar) => ipcRenderer.invoke('app:inicioAuto', ligar),
+  atualizarIndices: (chaves, existentes, sindusconPorUf) => ipcRenderer.invoke('indices:atualizar', chaves, existentes, sindusconPorUf),
+  sinduscons: (uf) => ipcRenderer.invoke('indices:sinduscons', uf),
+});

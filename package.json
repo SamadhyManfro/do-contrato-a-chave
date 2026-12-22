@@ -1,0 +1,71 @@
+{
+  "name": "do-contrato-a-chave",
+  "productName": "Do Contrato à Chave",
+  "version": "0.6.0",
+  "description": "Acompanhe imóveis comprados na planta: parcelas corrigidas pelo CUB/INCC, previsão, financiamento, IR e rentabilidade.",
+  "main": "src/main/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/",
+    "portatil": "electron-builder --win"
+  },
+  "dependencies": {
+    "chart.js": "^4.4.0",
+    "pdfjs-dist": "^4.10.38"
+  },
+  "devDependencies": {
+    "@tabler/icons": "^3.61.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "allowScripts": {
+    "electron@45.8.2": true
+  },
+  "build": {
+    "appId": "br.local.docontratoachave",
+    "productName": "Do Contrato à Chave",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "!node_modules/pdfjs-dist/{build,web,types,image_decoders,cmaps,standard_fonts,wasm,iccs}/**",
+      "!node_modules/pdfjs-dist/legacy/{web,image_decoders}/**",
+      "!node_modules/pdfjs-dist/legacy/build/pdf.sandbox*",
+      "!node_modules/chart.js/{auto,helpers,types}/**",
+      "!node_modules/chart.js/dist/!(chart.umd.js)",
+      "!**/*.{map,ts,md}"
+    ],
+    "win": {
+      "target": [
+        "portable",
+        "zip"
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "DoContratoAChave-${version}-pasta-portatil.${ext}"
+    },
+    "portable": {
+      "artifactName": "DoContratoAChave-${version}-portatil.exe"
+    },
+    "electronLanguages": [
+      "pt-BR",
+      "en-US"
+    ],
+    "extraFiles": [
+      {
+        "from": "build/portatil.txt",
+        "to": "portatil.txt"
+      }
+    ]
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SamadhyManfro/do-contrato-a-chave"
+  },
+  "homepage": "https://github.com/SamadhyManfro/do-contrato-a-chave",
+  "author": "SamadhyManfro"
+}

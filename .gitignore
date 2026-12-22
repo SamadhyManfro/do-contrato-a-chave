@@ -1,0 +1,7 @@
+node_modules/
+# o .exe tem mais de 100 MB (limite do GitHub para arquivos); vai em "Releases", não no código
+dist/
+*.log
+# dados pessoais nunca vão para o repositório
+Meus Imoveis - dados/
+dados.json
