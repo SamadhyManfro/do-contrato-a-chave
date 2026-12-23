@@ -511,14 +511,34 @@ async function verificarAtualizacao({ manual = false } = {}) {
   render();
 }
 
+// baixa a versão nova e reabre o app; o texto do andamento é trocado sem redesenhar a tela
+let andamento = null;
+window.api.aoAtualizar((p) => { andamento = p; pintarAndamento(); });
+function pintarAndamento() {
+  for (const el of document.querySelectorAll('.andamento')) el.textContent = andamento?.texto || '';
+  for (const b of document.querySelectorAll('.atualizar')) { b.disabled = !!andamento; b.textContent = andamento ? 'Atualizando…' : 'Atualizar'; }
+}
+async function atualizarApp() {
+  if (andamento) return;
+  andamento = { texto: 'Começando…' }; pintarAndamento();
+  try { await window.api.atualizar(); }
+  catch (e) {
+    andamento = null; pintarAndamento();
+    abrirModal('Não foi possível atualizar', [h('p', null, msgErro(e) + '.'), h('p', { class: 'muted' }, 'O app continua na versão atual e seus dados não foram alterados. Você pode tentar de novo ou baixar pela página da versão.')],
+      h('button', { class: 'btn primary', onclick: () => { $modal.close(); window.api.abrirGitHub(state.atualizacao.url).catch(er => toast(msgErro(er))); } }, 'Abrir página da versão'));
+  }
+}
+const botaoAtualizar = (r) => r.podeAtualizar ? h('button', { class: 'btn sm primary atualizar', disabled: !!andamento, onclick: atualizarApp }, andamento ? 'Atualizando…' : 'Atualizar') : null;
+
 function avisoVersao() {
   const r = state.atualizacao, cfg = state.data.settings.atualizacoes || {};
   if (!r?.ultima || !E.versaoMaisNova(r.ultima, r.atual) || cfg.ignorada === r.ultima || cfg.avisar === false) return null;
   return h('div', { class: 'aviso-versao', role: 'status' },
-    h('span', null, h('b', null, `Nova versão ${r.ultima} disponível`), ` · você usa a ${r.atual}`),
+    h('span', null, h('b', null, `Nova versão ${r.ultima} disponível`), ` · você usa a ${r.atual} `, h('span', { class: 'andamento' }, andamento?.texto || '')),
     h('div', { class: 'actions' },
-      h('button', { class: 'btn sm primary', onclick: () => window.api.abrirGitHub(r.url).catch(e => toast(e.message)) }, 'Ver novidades e baixar'),
-      h('button', { class: 'btn sm ghost', onclick: () => { cfg.ignorada = r.ultima; commit(); } }, 'Ignorar esta versão')));
+      h('button', { class: 'btn sm', onclick: () => window.api.abrirGitHub(r.url).catch(e => toast(e.message)) }, 'Ver novidades'),
+      botaoAtualizar(r),
+      h('button', { class: 'btn sm ghost ignorar', title: 'Ignorar esta versão', 'aria-label': 'Ignorar esta versão', onclick: () => { cfg.ignorada = r.ultima; commit(); } }, '✕')));
 }
 
 // ================= COMENTÁRIOS =================
@@ -1457,12 +1477,12 @@ function cardAtualizacoes() {
     : E.versaoMaisNova(r.ultima, r.atual) ? `Versão ${r.ultima} disponível.` : `Você está na versão mais recente (${r.atual}).`;
   return h('div', { class: 'card' },
     h('h2', null, 'Atualizações'),
-    h('p', { class: 'hint' }, `Versão instalada: ${r?.atual || '—'}. O app consulta a página de versões do projeto no GitHub ao abrir e a cada 6 horas. Para atualizar a versão em pasta, descompacte a nova por cima, sem apagar a pasta de dados.`),
+    h('p', { class: 'hint' }, `Versão instalada: ${r?.atual || '—'}. O app consulta a página de versões do projeto no GitHub ao abrir e a cada 6 horas. "Atualizar" baixa a versão nova do GitHub, confere o arquivo, guarda uma cópia dos seus dados na pasta "backups" e reabre o app.`),
     h('div', { class: 'inline' },
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: cfg.avisar !== false, onchange: (e) => { cfg.avisar = e.target.checked; if (e.target.checked) cfg.ignorada = null; commit(); } }), 'Avisar quando houver versão nova'),
       h('button', { class: 'btn sm', onclick: () => verificarAtualizacao({ manual: true }) }, 'Verificar agora'),
-      r?.url && E.versaoMaisNova(r.ultima, r.atual) ? h('button', { class: 'btn sm primary', onclick: () => window.api.abrirGitHub(r.url) }, 'Abrir página da versão') : null),
-    h('p', { class: 'small muted', style: { marginTop: '8px' } }, status));
+      r?.url && E.versaoMaisNova(r.ultima, r.atual) ? [h('button', { class: 'btn sm', onclick: () => window.api.abrirGitHub(r.url).catch(e => toast(e.message)) }, 'Ver novidades'), botaoAtualizar(r)] : null),
+    h('p', { class: 'small muted', style: { marginTop: '8px' } }, status, ' ', h('span', { class: 'andamento' }, andamento?.texto || '')));
 }
 
 function viewConfig() {

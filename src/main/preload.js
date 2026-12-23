@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('api', {
   caminho: () => ipcRenderer.invoke('dados:caminho'),
   info: () => ipcRenderer.invoke('dados:info'),
   verificarAtualizacao: () => ipcRenderer.invoke('app:verificarAtualizacao'),
+  atualizar: () => ipcRenderer.invoke('app:atualizar'),
+  aoAtualizar: (fn) => ipcRenderer.on('atualizacao:progresso', (_e, p) => fn(p)),
   abrirGitHub: (url) => ipcRenderer.invoke('app:abrirGitHub', url),
   tema: (tema) => ipcRenderer.invoke('app:tema', tema),
   abrirComentario: (url) => ipcRenderer.invoke('comentario:abrir', url),

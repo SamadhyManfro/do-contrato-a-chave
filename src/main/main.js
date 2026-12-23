@@ -6,12 +6,36 @@ const { randomUUID } = require('crypto');
 const { atualizarIndices, listarSinduscons } = require('./indices');
 const criarLigacaoPlanilha = require('./planilha');
 const { escolherPasta, temDados } = require('./pastas');
+const atualizador = require('./atualizador');
 
 // Modo de teste automático: SMOKE_DIR=<pasta> usa dados temporários e salva capturas de tela
 app.commandLine.appendSwitch('lang', 'pt-BR'); // campos de data/mês em português
 const SMOKE_DIR = process.env.SMOKE_DIR;
+// só em teste: endereço local que faz o papel dos Releases do GitHub
+const TESTE_RELEASES = SMOKE_DIR && /^http:\/\/127\.0\.0\.1:\d+\/$/.test(process.env.TESTE_RELEASES || '') ? process.env.TESTE_RELEASES : null;
 const APP_NOME = 'Do Contrato à Chave';
 const pkg = require('../../package.json');
+const argumento = (nome) => process.argv.find(a => a.startsWith(`--${nome}=`))?.slice(nome.length + 3) || null;
+
+// Modo "trocar arquivos" da pasta portátil: a versão nova, ainda numa pasta provisória, espera a antiga fechar,
+// troca os arquivos do programa e abre o app já atualizado. Não abre janela nem lê os dados.
+const PASTA_A_ATUALIZAR = app.isPackaged ? argumento('atualizar-pasta') : null;
+if (PASTA_A_ATUALIZAR) {
+  app.setPath('userData', path.join(os.tmpdir(), 'dcc-atualizador'));
+  const exe = path.join(PASTA_A_ATUALIZAR, path.basename(process.execPath));
+  (async () => {
+    if (!fs.existsSync(path.join(PASTA_A_ATUALIZAR, 'portatil.txt')) || !fs.existsSync(exe)) return app.exit(1);
+    atualizador.esperarFechar(Number(argumento('esperar')));
+    process.noAsar = true; // app.asar é copiado como um arquivo comum
+    try { await atualizador.trocarPasta(path.dirname(process.execPath), PASTA_A_ATUALIZAR); }
+    catch (e) { dialog.showErrorBox(APP_NOME, `Não foi possível atualizar: ${e.message}\n\nO app continua na versão anterior e seus dados não foram alterados.`); }
+    atualizador.abrir(exe, [`--esperar=${process.pid}`]);
+    app.exit(0);
+  })();
+  return;
+}
+atualizador.esperarFechar(Number(argumento('esperar'))); // aberto por uma atualização: a cópia antiga precisa fechar antes
+
 // O app se chamava "Meus Imóveis": a pasta interna continua com esse nome para não perder os dados já salvos
 app.setPath('userData', SMOKE_DIR ? path.join(SMOKE_DIR, 'userdata') : path.join(app.getPath('appData'), 'Meus Imóveis'));
 // Versão portátil: o .exe informa a própria pasta, e os dados ficam ao lado dele.
@@ -200,7 +224,10 @@ function criarJanela() {
   // medição do tempo de abertura: MEDIR_INICIO=<arquivo> anota quando a tela terminou de carregar e fecha o app
   if (process.env.MEDIR_INICIO) win.webContents.once('did-finish-load', () => {
     fs.appendFileSync(process.env.MEDIR_INICIO, `${Date.now()} ${DATA_DIR}\n`);
-    setTimeout(() => app.quit(), 500);
+    // teste da atualização: a versão antiga clica em "Atualizar agora"; a nova só anota que abriu
+    if (TESTE_RELEASES && pkg.version !== '9.9.9') {
+      const clicar = setInterval(() => win.webContents.executeJavaScript(`(() => { const b = document.querySelector('.aviso-versao .atualizar:not([disabled])'); if (b) b.click(); return !!b; })()`).then(ok => ok && clearInterval(clicar)).catch(() => clearInterval(clicar)), 1000);
+    } else setTimeout(() => app.quit(), TESTE_RELEASES ? 25000 : 500);
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
@@ -301,9 +328,9 @@ function rodarSmoke(win) {
       await wait(500);
       const faixa = await js(`document.querySelector('.aviso-versao')?.textContent || 'sem aviso'`);
       await shot('19a-aviso-versao');
-      await clicar('Ver novidades e baixar'); await wait(300);
+      await clicar('Ver novidades'); await wait(300);
       const abriu = fs.existsSync(path.join(SMOKE_DIR, 'atualizacao.txt')) ? fs.readFileSync(path.join(SMOKE_DIR, 'atualizacao.txt'), 'utf8') : 'não abriu';
-      await clicar('Ignorar esta versão'); await wait(300);
+      log.push('BOTOES: ' + await js(`[...document.querySelectorAll('.aviso-versao button')].map(b => b.textContent).join(' | ')`)); await js(`document.querySelector('.aviso-versao .ignorar').click()`); await wait(300);
       log.push(`ATUALIZACAO: faixa="${faixa}" | abriu=${abriu} | depois de ignorar: ${await js(`document.querySelector('.aviso-versao') ? 'ainda aparece' : 'sumiu'`)}`);
       // comentário: abre a Issue preenchida (no teste, grava o endereço em vez de abrir o navegador)
       await clicar('Enviar comentário'); await wait(200);
@@ -408,11 +435,16 @@ function temaSalvo() {
 }
 
 // ---------- atualizações: última versão publicada nos Releases do GitHub ----------
+const origemDownloads = () => TESTE_RELEASES || `https://github.com/${repositorioGitHub()}/releases/download/`;
+const PASTA_ATUALIZACAO = path.join(PASTA_LOCAL, 'atualizacao');
+let arquivoNovo = null, atualizando = false;
 ipcMain.handle('app:verificarAtualizacao', async () => {
   const repo = repositorioGitHub();
   if (!repo) return { atual: pkg.version, erro: 'Repositório não configurado' };
   let rel;
-  if (SMOKE_DIR) rel = { tag_name: 'v9.9.9', html_url: `https://github.com/${repo}/releases/tag/v9.9.9`, body: 'Teste automático', published_at: new Date().toISOString() };
+  if (TESTE_RELEASES) rel = await (await fetch(`${TESTE_RELEASES}latest`)).json();
+  else if (SMOKE_DIR) rel = { tag_name: 'v9.9.9', html_url: `https://github.com/${repo}/releases/tag/v9.9.9`, body: 'Teste automático', published_at: new Date().toISOString(),
+    assets: ['pasta-portatil.zip', 'portatil.exe'].map(n => ({ name: `DoContratoAChave-9.9.9-${n}`, size: 1, digest: 'sha256:' + '0'.repeat(64), browser_download_url: `${origemDownloads()}v9.9.9/x` })) };
   else {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), 15000);
@@ -427,11 +459,56 @@ ipcMain.handle('app:verificarAtualizacao', async () => {
       return { atual: pkg.version, erro: e.name === 'AbortError' ? 'Sem resposta do GitHub' : 'Sem conexão com o GitHub' };
     } finally { clearTimeout(t); }
   }
+  if (!atualizando) arquivoNovo = PORTATIL ? atualizador.escolherArquivo(rel, MODO_PASTA, origemDownloads()) : null;
   return {
+    podeAtualizar: !!arquivoNovo,
     atual: pkg.version, ultima: String(rel.tag_name || '').replace(/^v/i, ''), url: rel.html_url,
     notas: String(rel.body || '').slice(0, 1500), publicadaEm: rel.published_at,
   };
 });
+/** Baixa a versão nova, confere, guarda uma cópia dos dados e reabre o app já atualizado. */
+ipcMain.handle('app:atualizar', async (e) => {
+  if (!PORTATIL || !arquivoNovo) throw new Error('Baixe esta versão pela página do GitHub');
+  if (atualizando) return false;
+  atualizando = true;
+  const win = BrowserWindow.fromWebContents(e.sender), arq = arquivoNovo;
+  const avisar = (texto, pct = null) => { if (!win.isDestroyed()) { win.webContents.send('atualizacao:progresso', { texto, pct }); win.setProgressBar(pct == null ? 2 : pct / 100); } };
+  try {
+    let exe, args = [`--esperar=${process.pid}`], ultimo = -1;
+    const progresso = (pct) => { if (pct !== ultimo) avisar(`Baixando a versão ${arq.versao}… ${pct}%`, ultimo = pct); };
+    avisar(`Baixando a versão ${arq.versao}…`, 0);
+    if (MODO_PASTA) {
+      fs.mkdirSync(PASTA_ATUALIZACAO, { recursive: true });
+      const zip = await atualizador.baixar(arq, path.join(PASTA_ATUALIZACAO, arq.nome), progresso);
+      avisar('Preparando a versão nova…');
+      exe = await atualizador.descompactar(zip, path.basename(process.execPath));
+      args.push(`--atualizar-pasta=${PASTA_APP}`);
+    } else {
+      exe = await atualizador.baixar(arq, path.join(PORTATIL_DIR, arq.nome), progresso);
+      args.push(`--atualizado-de=${process.env.PORTABLE_EXECUTABLE_FILE}`);
+    }
+    if (win.isDestroyed()) return false; // o app foi fechado durante o download
+    avisar('Abrindo a versão nova…');
+    if (fs.existsSync(DATA_FILE)) {
+      fs.mkdirSync(BACKUP_DIR, { recursive: true });
+      fs.copyFileSync(DATA_FILE, path.join(BACKUP_DIR, `antes-da-${arq.versao}.json`));
+    }
+    app.once('quit', () => atualizador.abrir(exe, args));
+    win.close(); // fecha pelo caminho normal, que salva a última alteração
+    return true;
+  } catch (erro) {
+    if (!win.isDestroyed()) win.setProgressBar(-1);
+    throw erro;
+  } finally { atualizando = false; }
+});
+/** Depois de abrir: guarda o .exe antigo, passa o "abrir com o Windows" para o novo e apaga sobras de download. */
+async function concluirAtualizacao() {
+  setTimeout(() => { if (!atualizando) atualizador.limparSobras(PORTATIL_DIR, PASTA_ATUALIZACAO); }, 15000).unref();
+  const antigo = argumento('atualizado-de'), atual = process.env.PORTABLE_EXECUTABLE_FILE;
+  if (!antigo || !atual) return;
+  if (!SMOKE_DIR && app.getLoginItemSettings({ path: antigo, args: [] }).openAtLogin) app.setLoginItemSettings({ ...itemLogin, openAtLogin: true });
+  await atualizador.guardarAntigo(antigo, atual);
+}
 // abre no navegador só páginas do próprio repositório (página da versão nova)
 ipcMain.handle('app:abrirGitHub', async (_e, url) => {
   const repo = repositorioGitHub();
@@ -595,6 +672,7 @@ app.whenReady().then(() => {
     { label: 'Exibir', submenu: [{ role: 'reload', label: 'Recarregar' }, { role: 'toggleDevTools', label: 'Ferramentas do desenvolvedor' }, { type: 'separator' }, { role: 'resetZoom', label: 'Tamanho normal' }, { role: 'zoomIn', label: 'Aumentar' }, { role: 'zoomOut', label: 'Diminuir' }] },
   ]));
   criarJanela();
+  if (PORTATIL) concluirAtualizacao();
 });
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => { apagarLock(); anotarPasta(); });
