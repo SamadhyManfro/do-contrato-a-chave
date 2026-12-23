@@ -1,0 +1,173 @@
+/**
+ * Do Contrato à Chave: guarda a cópia de segurança do app numa pasta do seu Google Drive.
+ * Mantém também uma planilha com o resumo dos imóveis e o histórico das alterações.
+ * O Google pede acesso ao Drive e às planilhas, mas este código só lê e grava na PASTA abaixo.
+ * Não compartilhe este código: a CHAVE é a senha entre o app e a pasta.
+ */
+var CHAVE = '__CHAVE__';
+var PASTA = '__PASTA__';
+var MANTER = 30; // cópias dos dados por computador; as mais antigas vão para a lixeira do Drive
+var NOME_DOCUMENTOS = 'Documentos - Do Contrato à Chave';
+var NOME_REGISTRO = 'Registro - Do Contrato à Chave';
+var CODIGO = 2; // versão deste código, para o app avisar quando for preciso trocar
+var PARTE = 6 * 1024 * 1024; // os documentos voltam para o app em partes deste tamanho
+
+/** Execute esta função uma vez (botão Executar) para o Google pedir a autorização. Ela cria a planilha de registro. */
+function autorizar() {
+  abrirRegistro(abrirPasta());
+}
+
+function doGet() {
+  return ContentService.createTextOutput('Do Contrato à Chave: ligação ativa. Cole este endereço no app.');
+}
+
+function doPost(e) {
+  var r, trava = LockService.getScriptLock();
+  try {
+    var d = JSON.parse(e.postData.contents);
+    if (d.chave !== CHAVE) throw new Error('CHAVE_INVALIDA');
+    var acoes = { testar: testar, documentos: listarDocumentos, documento: gravarDocumento, dados: gravarDados, copias: listarCopias, baixar: baixar };
+    if (!Object.prototype.hasOwnProperty.call(acoes, d.acao)) throw new Error('Pedido desconhecido');
+    trava.waitLock(60000);
+    r = acoes[d.acao](abrirPasta(), d);
+    r.ok = true;
+  } catch (erro) {
+    r = { ok: false, erro: String(erro.message || erro) };
+  } finally {
+    trava.releaseLock();
+  }
+  r.codigo = CODIGO;
+  return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function abrirPasta() {
+  var p;
+  try { p = DriveApp.getFolderById(PASTA); } catch (erro) { throw new Error('PASTA_NAO_ENCONTRADA'); }
+  if (p.isTrashed()) throw new Error('PASTA_NAO_ENCONTRADA');
+  return p;
+}
+
+function pastaDocumentos(pasta) {
+  var it = pasta.getFoldersByName(NOME_DOCUMENTOS);
+  while (it.hasNext()) { var p = it.next(); if (!p.isTrashed()) return p; }
+  return pasta.createFolder(NOME_DOCUMENTOS);
+}
+
+/** Arquivos feitos pelo app (reconhecidos pela descrição); qualquer outro arquivo da pasta é ignorado. */
+function arquivosDoApp(pasta, marca) {
+  var lista = [], it = pasta.getFiles();
+  while (it.hasNext()) {
+    var a = it.next(), desc = a.getDescription() || '';
+    if (desc.indexOf(marca) === 0 && !a.isTrashed()) lista.push({ arquivo: a, info: desc.slice(marca.length) });
+  }
+  return lista;
+}
+
+/** Confere a pasta e já cria a subpasta dos documentos: se não der para gravar, a conexão falha aqui. */
+function testar(pasta) {
+  pastaDocumentos(pasta);
+  return { pasta: pasta.getName() };
+}
+
+function listarDocumentos(pasta) {
+  return { documentos: arquivosDoApp(pastaDocumentos(pasta), 'app-documento:').map(function (x) { return { chave: x.info, id: x.arquivo.getId() }; }) };
+}
+
+function gravarDocumento(pasta, d) {
+  var a = pastaDocumentos(pasta).createFile(Utilities.newBlob(Utilities.base64Decode(d.b64), 'application/octet-stream', String(d.nome)));
+  a.setDescription('app-documento:' + d.documento);
+  return {};
+}
+
+/** Um arquivo por dia e por computador: no mesmo dia, atualiza o de hoje. */
+function gravarDados(pasta, d) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(d.dia) || !/^[a-f0-9]{12}$/.test(d.pc)) throw new Error('Pedido inválido');
+  var fim = '-' + d.pc + '.json', nome = 'do-contrato-a-chave-' + d.dia + fim;
+  var meus = arquivosDoApp(pasta, 'app-dados:').filter(function (x) { return x.arquivo.getName().slice(-fim.length) === fim; });
+  var hoje = meus.filter(function (x) { return x.arquivo.getName() === nome; })[0];
+  var arquivo = hoje ? hoje.arquivo.setContent(d.texto) : pasta.createFile(nome, d.texto, 'application/json');
+  arquivo.setDescription('app-dados:' + Number(d.imoveis));
+  meus.filter(function (x) { return x !== hoje; })
+    .sort(function (a, b) { return a.arquivo.getName() < b.arquivo.getName() ? 1 : -1; })
+    .slice(MANTER - 1).forEach(function (x) { x.arquivo.setTrashed(true); });
+  if (!d.registro) return {};
+  try { return { registro: gravarRegistro(pasta, d.registro) }; } // um problema no registro não pode impedir a cópia dos dados
+  catch (erro) { return { registroErro: String(erro.message || erro) }; }
+}
+
+function abrirRegistro(pasta) {
+  var achado = arquivosDoApp(pasta, 'app-registro:')[0];
+  if (achado) return SpreadsheetApp.openById(achado.arquivo.getId());
+  var ss = SpreadsheetApp.create(NOME_REGISTRO), arquivo = DriveApp.getFileById(ss.getId());
+  arquivo.moveTo(pasta);
+  arquivo.setDescription('app-registro:1');
+  ss.setSpreadsheetLocale('pt_BR');
+  ss.getSheets()[0].setName('Resumo');
+  abaHistorico(ss);
+  return ss;
+}
+
+function abaHistorico(ss) {
+  var h = ss.getSheetByName('Histórico');
+  if (h) return h;
+  h = ss.insertSheet('Histórico', 1);
+  cabecalho(h.getRange(1, 1, 1, 3).setValues([['Quando', 'Imóvel', 'O que mudou']]));
+  h.setFrozenRows(1);
+  h.setColumnWidth(1, 130); h.setColumnWidth(2, 220); h.setColumnWidth(3, 640);
+  return h;
+}
+
+function cabecalho(faixa) { faixa.setFontWeight('bold').setFontColor('#ffffff').setBackground('#185fa5'); }
+
+/** Texto digitado no app nunca vira fórmula. */
+function semFormula(v) { return typeof v === 'string' && /^[=+\-@']/.test(v) ? ' ' + v : v; }
+
+function gravarRegistro(pasta, reg) {
+  var ss = abrirRegistro(pasta), props = PropertiesService.getScriptProperties();
+  var feitos = JSON.parse(props.getProperty('lotes') || '[]'), linhas = [], novos = [];
+  reg.lotes.forEach(function (l) { // se a resposta anterior se perdeu, o app manda o lote de novo: não repete
+    if (feitos.indexOf(l.id) >= 0) return;
+    novos.push(l.id);
+    linhas = l.linhas.map(function (x) { return [l.quando, semFormula(x[0]), semFormula(x[1])]; }).concat(linhas); // mais nova em cima
+  });
+  if (linhas.length) {
+    var h = abaHistorico(ss);
+    h.insertRowsBefore(2, linhas.length);
+    var faixa = h.getRange(2, 1, linhas.length, 3);
+    faixa.setNumberFormats(linhas.map(function () { return ['dd/mm/yyyy hh:mm', '@', '@']; }))
+      .setFontWeight('normal').setFontColor('#1b1f24').setBackground('#ffffff').setVerticalAlignment('top').setWrap(true).setValues(linhas);
+    props.setProperty('lotes', JSON.stringify(feitos.concat(novos).slice(-300)));
+  }
+  gravarResumo(ss, reg);
+  return { id: ss.getId() };
+}
+
+/** A aba Resumo é refeita a cada vez, sempre com a situação atual. */
+function gravarResumo(ss, reg) {
+  if (!reg.resumo) return;
+  var s = ss.getSheetByName('Resumo') || ss.insertSheet('Resumo', 0), cols = reg.resumo.colunas, linhas = reg.resumo.linhas;
+  var formatos = { texto: '@', reais: '"R$" #,##0.00', pct: '0%' };
+  s.clear();
+  s.getRange(1, 1, 1, 2).setNumberFormats([['@', 'dd/mm/yyyy hh:mm']]).setValues([['Atualizado pelo app em', reg.quando]]);
+  cabecalho(s.getRange(3, 1, 1, cols.length).setValues([cols.map(function (c) { return c[0]; })]).setWrap(true));
+  if (linhas.length) s.getRange(4, 1, linhas.length, cols.length)
+    .setNumberFormats(linhas.map(function () { return cols.map(function (c) { return formatos[c[1]]; }); }))
+    .setValues(linhas.map(function (l) { return l.map(semFormula); }));
+  s.setFrozenRows(3);
+  s.setColumnWidths(1, cols.length, 135); s.setColumnWidth(1, 220); s.setColumnWidth(9, 190);
+}
+
+function listarCopias(pasta) {
+  return { copias: arquivosDoApp(pasta, 'app-dados:').map(function (x) {
+    return { id: x.arquivo.getId(), nome: x.arquivo.getName(), quando: x.arquivo.getLastUpdated().toISOString(), imoveis: Number(x.info) || 0 };
+  }) };
+}
+
+/** Entrega só arquivos que o app gravou nesta pasta, nunca outro arquivo do Drive. */
+function baixar(pasta, d) {
+  var achado = arquivosDoApp(pasta, 'app-dados:').concat(arquivosDoApp(pastaDocumentos(pasta), 'app-documento:'))
+    .filter(function (x) { return x.arquivo.getId() === d.id; })[0];
+  if (!achado) throw new Error('Esta cópia não está mais na pasta');
+  var bytes = achado.arquivo.getBlob().getBytes(), de = Number(d.de) || 0;
+  return { total: bytes.length, b64: Utilities.base64Encode(bytes.slice(de, de + PARTE)) };
+}

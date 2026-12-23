@@ -27,23 +27,6 @@ Na primeira vez, o Windows pode avisar "O Windows protegeu o computador", porque
 - `npm test`: testes do motor de cálculo
 - `npm run portatil`: gera as duas versões em `dist\`
 
-## Versão planilha (Google Planilhas)
-O arquivo [`planilha/Do-Contrato-a-Chave.xlsx`](planilha/Do-Contrato-a-Chave.xlsx) traz quase todas as funções do app numa planilha que abre direto no Google Drive, no computador e no celular:
-Painel, Imóveis, Parcelas (correção automática), Previsão com gráfico, Custos, Remessas em euro, Análise e IR (lucro, TIR, CDI, IR na venda) e simulador de Financiamento SAC × Price.
-
-1. No Google Drive: **Novo → Upload de arquivo** e escolha o .xlsx.
-2. Abra o arquivo e use **Arquivo → Salvar como Planilhas Google**.
-3. Em **Arquivo → Configurações**, deixe a localidade como **Brasil** (datas e R$ no formato brasileiro).
-4. Se aparecer o aviso de dados externos na aba Índices, clique em **Permitir acesso**.
-
-Os índices chegam pela fórmula `IMPORTDATA`, lendo [`indices/indices.csv`](indices/indices.csv). Esse arquivo é atualizado todo dia pela tarefa [`.github/workflows/indices.yml`](.github/workflows/indices.yml) (aba **Actions** do GitHub), que roda `scripts/gerar-indices.mjs`.
-Para regerar a planilha: `python planilha/gerar_planilha.py` (e `--teste` + `python planilha/verificar.py` para conferir as fórmulas no ONLYOFFICE).
-
-### Ligar o app à planilha
-Em **Configurações → Planilha do Google**, o app envia sozinho tudo o que você edita para a sua planilha (só de ida). Ele gera um código com uma chave secreta, que você cola em **Extensões → Apps Script** e publica como **App da Web** (executar como: Eu; acesso: Qualquer pessoa). A planilha pode ficar **Restrita**. O código só alcança a planilha onde foi colado, e o endereço e a chave ficam em `planilha.json`, na pasta de dados, fora dos backups e do repositório.
-
-Cada pessoa usa a própria planilha: baixa o modelo deste repositório, sobe no Google Drive dela e recebe do app uma chave só dela. **Não passe adiante a sua pasta de dados** (`Do Contrato a Chave - dados`): ela tem os seus imóveis e a sua chave. Para indicar o app, mande o link dos Releases.
-
 ## O que faz
 - **Imóveis**: contrato, valor total, construtora, UF.
 - **Parcelas**: entrada, mensais, balões, chaves, financiamento. Gera séries de uma vez (ex.: 36 mensais, 3 balões anuais). Registra o valor pago e compara com o previsto.
@@ -62,7 +45,23 @@ Cada pessoa usa a própria planilha: baixa o modelo deste repositório, sobe no 
   - CBIC (cub.org.br): PDF "Evolução dos custos dos projetos-padrão". Não cobre SP, RS, MS, AL, AP e TO, que precisam de entrada manual.
 
 ## Dados
-Na versão portátil, ficam ao lado do .exe. Pelo código, ficam em `%APPDATA%\Meus Imóveis\dados.json` (nome antigo do app, mantido para não perder dados). Nos dois casos há backup diário automático na pasta `backups` (guarda 30 dias). Em Configurações dá para ligar o **backup automático na nuvem** (uma pasta à sua escolha, por exemplo dentro do Google Drive) e exportar/importar backups com os documentos.
+Na versão portátil, ficam ao lado do .exe. Pelo código, ficam em `%APPDATA%\Meus Imóveis\dados.json` (nome antigo do app, mantido para não perder dados). Nos dois casos há backup diário automático na pasta `backups` (guarda 30 dias). Em Configurações dá para ligar a cópia no **Google Drive**, o backup diário em **outra pasta do computador** e exportar/importar backups com os documentos.
+
+### Cópia no Google Drive e privacidade
+Opcional. Em **Configurações → Google Drive**, a pessoa cola o link de uma pasta do Drive dela. O app gera um código com essa pasta e uma chave secreta, que ela cola no **Apps Script** da própria conta e publica como **App da Web** (executar como: Eu; acesso: Qualquer pessoa). Depois disso, o app salva a cada alteração, com alguns segundos de espera. As alterações do mesmo dia atualizam o mesmo arquivo, e no dia seguinte começa outro: ficam os últimos 30 dias em que houve alteração. O app também permite restaurar em outro computador. É uma cópia de segurança, não uma sincronização: alterações feitas em dois computadores não são juntadas.
+
+Na mesma pasta, o app mantém a planilha **Registro - Do Contrato à Chave**, só para consulta: a aba **Resumo** traz a situação de cada imóvel, e a aba **Histórico** diz, em frases, o que mudou e quando. Se a janela for fechada antes de o envio terminar, o app pergunta se a pessoa quer aguardar.
+
+- A pasta pode continuar **privada**. O app não pede a senha do Google e não leva nenhuma chave ou identificação do Google dentro dele.
+- O Google avisa que o código não foi verificado e pede acesso ao Drive inteiro e às planilhas, porque não há permissão menor para usar uma pasta que já existe. O código ([src/main/drive.gs](src/main/drive.gs)) só lê e grava os arquivos do app na pasta escolhida.
+- Os dados vão do computador para a conta da própria pessoa. O autor do app não recebe nada.
+- O endereço e a chave ficam cifrados pelo Windows em `%APPDATA%\Meus Imóveis\drive.dat`, fora da pasta de dados e dos backups. **Não compartilhe o código**: quem tiver o endereço e a chave alcança as cópias.
+- Documentos com mais de 35 MB ficam de fora, com aviso.
+- Para continuar salvando em outro computador, repita a conexão com a mesma pasta, num projeto novo do Apps Script.
+- Para cortar o acesso de vez, arquive a implantação no Apps Script ou apague o projeto.
+
+### Computador novo ou formatado
+Com o app vazio, o Painel mostra **Restaurar uma cópia** (também em **Configurações → Seus dados**). Escolha a pasta de backup, a pasta de dados de outro computador, um pen drive ou a pasta do Google Drive baixada e extraída. O app lista as cópias que encontrar e traz os dados e os documentos. O que já estava no computador fica guardado em `backups`.
 
 ## Testes automáticos
 - `SMOKE_DIR=<pasta>`: abre o app com dados temporários, navega pelas telas e salva capturas de tela

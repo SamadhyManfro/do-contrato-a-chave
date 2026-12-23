@@ -1,7 +1,7 @@
 {
   "name": "do-contrato-a-chave",
   "productName": "Do Contrato à Chave",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "description": "Acompanhe imóveis comprados na planta: parcelas corrigidas pelo CUB/INCC, previsão, financiamento, IR e rentabilidade.",
   "main": "src/main/main.js",
   "private": true,

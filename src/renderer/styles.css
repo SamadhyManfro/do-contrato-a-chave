@@ -217,6 +217,8 @@ input[type=checkbox] { width: auto; }
 .note.warn { background: var(--warn-bg); color: var(--warn); }
 .note.bad { background: var(--bad-bg); color: var(--bad); }
 .empty { text-align: center; padding: 60px 20px; color: var(--text-2); }
+.empty.volta { padding: 32px 20px; }
+.copias .origem { overflow-wrap: anywhere; }
 .empty h2 { color: var(--text); font-size: 18px; margin-bottom: 6px; }
 .kv { display: grid; grid-template-columns: 1fr auto; gap: 7px 16px; font-size: 13.5px; }
 .kv > :nth-child(odd) { color: var(--text-2); }
@@ -265,16 +267,13 @@ details ul { margin: 8px 0 0; padding-left: 18px; line-height: 1.5; color: var(-
 code { color: var(--text); }
 .aviso-versao { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 9px 32px; background: var(--accent-soft); color: var(--info); border-bottom: 1px solid var(--line); font-size: 13px; }
 
-/* passos para conectar a planilha do Google */
+/* passos para conectar o Google Drive */
 .passos { margin: 0 0 12px; padding-left: 20px; }
 .passos li { margin-bottom: 8px; line-height: 1.45; }
-.planilha-avisos { margin: 0 0 10px; padding-left: 18px; }
-.planilha-avisos:empty { display: none; }
-
-/* indicador de envio para a planilha, no menu */
-.planilha-ind { display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 10px; border: 0; background: none; font: inherit; font-size: 12px; line-height: 1.35; text-align: left; color: var(--sidebar-muted); cursor: pointer; border-radius: 6px; }
-.planilha-ind[hidden] { display: none; }
-.planilha-ind:hover { text-decoration: underline; }
-.planilha-ind .spin { flex: none; }
-.planilha-ind.ok { color: #7fd6a4; }
-.planilha-ind.err { color: #f3a3a3; }
+/* status do salvamento, no menu */
+.salvo-ind { display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 10px; border: 0; background: none; font: inherit; font-size: 12px; line-height: 1.35; text-align: left; color: var(--sidebar-muted); cursor: pointer; border-radius: 6px; }
+.salvo-ind[hidden] { display: none; }
+.salvo-ind:hover { text-decoration: underline; }
+.salvo-ind .spin { flex: none; }
+.salvo-ind.ok { color: #7fd6a4; }
+.salvo-ind.err { color: #f3a3a3; }

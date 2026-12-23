@@ -1,4 +1,4 @@
-// Gera indices/indices.csv para a planilha do Google (fórmula IMPORTDATA).
+// Gera indices/indices.csv para o app e para quem ainda usa a planilha das versões até a 0.9.5 (fórmula IMPORTDATA).
 // Roda todo dia na tarefa do GitHub (.github/workflows/indices.yml) e também à mão: node scripts/gerar-indices.mjs
 //
 // Formato (só números inteiros, para não depender do idioma da planilha):

@@ -1,10 +1,11 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Notification, nativeTheme, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Notification, nativeTheme, clipboard, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { randomUUID } = require('crypto');
 const { atualizarIndices, listarSinduscons } = require('./indices');
-const criarLigacaoPlanilha = require('./planilha');
+const criarDrive = require('./drive');
+const criarCopias = require('./copias');
 const { escolherPasta, temDados } = require('./pastas');
 const atualizador = require('./atualizador');
 
@@ -371,22 +372,37 @@ function rodarSmoke(win) {
       await win.webContents.insertText('Y');
       await mouse(await centro(`[...document.querySelectorAll('.tab')].find(t => t.textContent === 'Parcelas')`)); await wait(300);
       log.push('CLIQUE após editar: aba=' + await js(`document.querySelector('.tab.active').textContent`));
-      // planilha do Google: SMOKE_PLANILHA=<endereço local> faz o papel do Apps Script
-      if (process.env.SMOKE_PLANILHA) {
-        const texto = () => js(`document.querySelector('.planilha-status').textContent`);
+      // Google Drive: SMOKE_GOOGLE=<endereço local> faz o papel do Apps Script e lê o código em codigo-drive.gs
+      if (process.env.SMOKE_GOOGLE) {
+        const texto = () => js(`document.querySelector('.drive-status').textContent`);
         await clicar('Configurações'); await wait(200);
-        await clicar('Conectar planilha'); await wait(200);
+        await clicar('Conectar pasta do Drive'); await wait(300);
+        await js(`document.querySelector('dialog .drive-link').value = 'https://drive.google.com/drive/folders/pasta-da-pessoa'`);
         await clicar('Copiar código', 'dialog button'); await wait(300);
-        await js(`document.querySelector('dialog input').value = ${JSON.stringify(process.env.SMOKE_PLANILHA)}`);
-        await shot('31-planilha-modal');
-        await clicar('Conectar e enviar', 'dialog button'); await wait(1500);
-        const ind = () => js(`document.querySelector('.planilha-ind').textContent`);
-        log.push('PLANILHA conectada: ' + await texto() + ' | menu: ' + await ind());
-        await js(`document.querySelector('.planilha-status').scrollIntoView({ block: 'center' })`); await shot('32-planilha-config');
+        await js(`document.querySelector('dialog .drive-url').value = ${JSON.stringify(process.env.SMOKE_GOOGLE)}`); await shot('34-drive-conectar');
+        await clicar('Conectar e salvar', 'dialog button'); await wait(2500);
+        log.push('DRIVE conectado: ' + await texto() + ' | menu: ' + await js(`document.querySelector('.salvo-ind').textContent`));
+        await js(`document.querySelector('.drive-status').closest('.card').scrollIntoView({ block: 'center' })`); await shot('35-drive-config');
+        await clicar('Restaurar do Drive'); await wait(1000); await shot('36-drive-restaurar');
+        fs.rmSync(ANEXOS_DIR, { recursive: true, force: true });
+        const antes = await js(`document.querySelectorAll('#sidebar .nav-item .sub').length`);
+        await clicar('Restaurar', 'dialog .copias button'); await wait(2000);
+        log.push(`DRIVE restaurado: ${await js(`document.getElementById('toast').textContent`)} | itens na lateral ${antes} > ${await js(`document.querySelectorAll('#sidebar .nav-item .sub').length`)} | anexos no disco=${fs.readdirSync(ANEXOS_DIR, { recursive: true }).length} | guardou antes=${fs.readdirSync(BACKUP_DIR).some(n => n.startsWith('antes-de-restaurar'))}`);
+        // editar: um status só; o registro recebe a alteração
         await clicar('Exemplo'); await clicar('Contrato', '.tab'); await wait(200);
-        await set('Construtora', 'Construtora Editada'); await wait(120); const i1 = await ind(); await wait(600); const i2 = await ind(); await shot('33-indicador'); await wait(8000); log.push(`INDICADOR: ${i1} > ${i2} > ${await ind()}`); // envio automático depois de editar
-        await clicar('Configurações'); await wait(500);
-        log.push('PLANILHA depois de editar: ' + await texto());
+        const ind = () => js(`document.querySelector('.salvo-ind').textContent`);
+        await set('Construtora', 'Construtora Editada'); await wait(120); const i1 = await ind(); await wait(7500); log.push(`DRIVE status: ${i1} > ${await ind()}`); await shot('33-status');
+        // computador formatado: app vazio, botão na tela inicial, cópia numa pasta
+        await clicar('Exemplo'); await clicar('Contrato', '.tab'); await wait(200);
+        await clicar('Excluir imóvel'); await wait(200); await clicar('Excluir', 'dialog .btn.primary'); await wait(800);
+        fs.rmSync(ANEXOS_DIR, { recursive: true, force: true });
+        await clicar('Painel'); await wait(200); await shot('37-inicio-vazio');
+        await clicar('Restaurar uma cópia'); await wait(300); await shot('38-restaurar-origem');
+        await clicar('Escolher pasta', 'dialog button'); await wait(800); await shot('39-restaurar-pasta');
+        await clicar('Restaurar', 'dialog .copias button'); await wait(1500);
+        log.push(`COPIA DRIVE/PASTA restaurada: ${await js(`document.getElementById('toast').textContent`)} | itens na lateral ${await js(`document.querySelectorAll('#sidebar .nav-item .sub').length`)} | anexos no disco=${fs.readdirSync(ANEXOS_DIR, { recursive: true }).length}`);
+        const cru = fs.readFileSync(path.join(PASTA_LOCAL, 'drive.dat'), 'utf8');
+        log.push('DRIVE conexão cifrada: ' + !Buffer.from(cru, 'base64').toString('latin1').includes('chave'));
       }
       // modo escuro: troca o tema em Configurações e fotografa as telas principais
       await clicar('Configurações'); await wait(200);
@@ -408,6 +424,19 @@ function rodarSmoke(win) {
       await clicar('Painel'); await shot('28-claro-painel');
       await clicar('Exemplo'); await clicar('Resumo', '.tab'); await shot('29-claro-resumo');
       await clicar('Pagar'); await shot('30-claro-modal');
+      // fechar com um envio pendente: o app pergunta antes
+      if (process.env.SMOKE_GOOGLE) {
+        await js(`document.querySelector('dialog').close()`);
+        await clicar('Contrato', '.tab'); await wait(200); await set('Construtora', 'Editada antes de fechar'); await wait(100);
+        win.close(); await wait(600); await shot('40-fechar');
+        log.push('FECHAR DRIVE: janela aberta=' + !win.isDestroyed() + ' | pergunta=' + await js(`document.querySelector('dialog').textContent`));
+        fs.writeFileSync(path.join(SMOKE_DIR, 'console.log'), log.join('\n'));
+        const t0 = Date.now();
+        win.once('closed', () => fs.appendFileSync(path.join(SMOKE_DIR, 'console.log'), `\nFECHAR DRIVE: fechou depois de ${Date.now() - t0} ms`));
+        setTimeout(() => app.exit(1), 20000).unref();
+        js(`[...document.querySelectorAll('dialog button')].find(b => b.textContent === ${JSON.stringify(process.env.SMOKE_FECHAR || 'Aguardar e fechar')}).click()`).catch(() => {});
+        return;
+      }
     } catch (e) { log.push('SMOKE ERROR ' + e.stack); }
     fs.writeFileSync(path.join(SMOKE_DIR, 'console.log'), log.join('\n'));
     app.quit();
@@ -494,6 +523,7 @@ ipcMain.handle('app:atualizar', async (e) => {
       fs.copyFileSync(DATA_FILE, path.join(BACKUP_DIR, `antes-da-${arq.versao}.json`));
     }
     app.once('quit', () => atualizador.abrir(exe, args));
+    win.webContents.send('atualizacao:progresso', { texto: 'Abrindo a versão nova…', pct: null, fechando: true });
     win.close(); // fecha pelo caminho normal, que salva a última alteração
     return true;
   } catch (erro) {
@@ -523,17 +553,54 @@ ipcMain.handle('comentario:abrir', async (_e, url) => {
   if (SMOKE_DIR) { fs.writeFileSync(path.join(SMOKE_DIR, 'comentario.txt'), url); return; }
   await shell.openExternal(url);
 });
-// ---------- planilha do Google (envio pelo Apps Script do próprio usuário) ----------
-const planilha = criarLigacaoPlanilha(DATA_DIR, { aceitarLocal: !!SMOKE_DIR });
-ipcMain.handle('planilha:status', () => planilha.status());
-ipcMain.handle('planilha:copiarCodigo', () => {
-  const codigo = planilha.script();
-  if (SMOKE_DIR) fs.writeFileSync(path.join(SMOKE_DIR, 'codigo.gs'), codigo); else clipboard.writeText(codigo);
+// ---------- restaurar uma cópia ----------
+const documentosDe = (dados) => (dados.imoveis || []).flatMap(p => (p.anexos || []).flatMap(a => {
+  try { return [{ chave: `${p.id}/${a.arquivo}`, caminho: caminhoAnexo(String(p.id), String(a.arquivo)), nome: String(a.nome || a.arquivo) }]; } catch { return []; }
+}));
+/** O que estava aqui fica guardado em "backups" antes da troca. */
+function trocarDados(r) {
+  if (fs.existsSync(DATA_FILE)) {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    fs.copyFileSync(DATA_FILE, path.join(BACKUP_DIR, `antes-de-restaurar-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`));
+  }
+  const dados = comPadroes(r.dados);
+  drive.avisarTroca('Dados restaurados de uma cópia', dados);
+  return { ...r, dados };
+}
+const copias = criarCopias({ lista: documentosDe });
+ipcMain.handle('copias:escolherPasta', async (e) => {
+  const { canceled, filePaths } = SMOKE_DIR ? { filePaths: [path.join(SMOKE_DIR, 'nuvem')] } : await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+    title: 'Pasta onde está a cópia', buttonLabel: 'Procurar cópias aqui', properties: ['openDirectory'],
+  });
+  return canceled || !filePaths[0] ? null : copias.procurar(filePaths[0]);
 });
-ipcMain.handle('planilha:conectar', (_e, url) => planilha.conectar(url));
-ipcMain.handle('planilha:desconectar', () => planilha.desconectar());
-ipcMain.handle('planilha:enviar', (_e, dados, forcar) => planilha.enviar(dados, !!forcar));
-ipcMain.handle('planilha:abrir', async () => { const { link } = planilha.status(); if (link && !SMOKE_DIR) await shell.openExternal(link); });
+ipcMain.handle('copias:restaurar', (_e, id) => trocarDados(copias.restaurar(id)));
+
+// ---------- cópia de segurança numa pasta do Google Drive (Apps Script do próprio usuário) ----------
+const drive = criarDrive({
+  arquivo: path.join(PASTA_LOCAL, 'drive.dat'), // fora da pasta de dados: a conexão não acompanha cópias da pasta portátil
+  aceitarLocal: !!SMOKE_DIR,
+  cofre: {
+    cifrar: (t) => { if (!safeStorage.isEncryptionAvailable()) throw new Error('O Windows não liberou o cofre para guardar a conexão'); return safeStorage.encryptString(t).toString('base64'); },
+    decifrar: (t) => safeStorage.decryptString(Buffer.from(t, 'base64')),
+  },
+  lista: documentosDe,
+});
+ipcMain.handle('drive:status', () => drive.status());
+ipcMain.handle('drive:copiarCodigo', (_e, link) => {
+  const codigo = link ? drive.script(link) : drive.scriptAtual();
+  if (SMOKE_DIR) fs.writeFileSync(path.join(SMOKE_DIR, 'codigo-drive.gs'), codigo); else clipboard.writeText(codigo);
+});
+ipcMain.handle('drive:abrirAppsScript', async () => { if (!SMOKE_DIR) await shell.openExternal('https://script.google.com/home/projects/create'); });
+ipcMain.handle('drive:conectar', (_e, url) => drive.conectar(url));
+ipcMain.handle('drive:desconectar', () => drive.desconectar());
+ipcMain.handle('drive:enviar', (_e, dados, forcar, resumo) => drive.enviar(dados, !!forcar, resumo));
+ipcMain.handle('drive:abrirRegistro', async () => { const { registro } = drive.status(); if (registro && !SMOKE_DIR) await shell.openExternal(registro); });
+// a tela pergunta antes de fechar com um envio em andamento e chama isto depois da escolha
+ipcMain.handle('app:fechar', (e) => BrowserWindow.fromWebContents(e.sender)?.close());
+ipcMain.handle('drive:copias', () => drive.copias());
+ipcMain.handle('drive:restaurar', async (_e, id) => trocarDados(await drive.restaurar(id)));
+ipcMain.handle('drive:abrir', async () => { const { pasta } = drive.status(); if (pasta && !SMOKE_DIR) await shell.openExternal(pasta.link); });
 
 ipcMain.handle('backup:escolherPasta', async (e) => {
   if (SMOKE_DIR) { const p = path.join(SMOKE_DIR, 'nuvem'); fs.mkdirSync(p, { recursive: true }); return p; }
@@ -564,7 +631,7 @@ ipcMain.handle('dados:exportar', async (e, dados) => {
 ipcMain.handle('dados:exportarCsv', async (e, nome, csv) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
-    title: 'Exportar planilha (CSV)', defaultPath: nome, filters: [{ name: 'CSV', extensions: ['csv'] }],
+    title: 'Exportar parcelas (CSV)', defaultPath: nome, filters: [{ name: 'CSV', extensions: ['csv'] }],
   });
   if (canceled || !filePath) return false;
   fs.writeFileSync(filePath, '﻿' + csv, 'utf8'); // BOM para o Excel abrir com acentos
@@ -582,7 +649,9 @@ ipcMain.handle('dados:importar', async (e) => {
   // backup exportado: pasta "<arquivo>-anexos"; backup da nuvem: pasta "anexos" ao lado
   const anexos = [pastaAnexosDoBackup(filePaths[0]), path.join(path.dirname(filePaths[0]), 'anexos')].find(p => fs.existsSync(p));
   if (anexos) fs.cpSync(anexos, ANEXOS_DIR, { recursive: true, force: false, errorOnExist: false });
-  return comPadroes(d);
+  const dados = comPadroes(d);
+  drive.avisarTroca('Backup importado', dados);
+  return dados;
 });
 
 ipcMain.handle('agenda:exportar', async (e, ics) => {

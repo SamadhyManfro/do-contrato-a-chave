@@ -1,4 +1,4 @@
-# Atualiza indices/indices.csv todo dia. A planilha do Google lê esse arquivo com IMPORTDATA.
+# Atualiza indices/indices.csv todo dia. O app e a planilha das versões até a 0.9.5 leem esse arquivo.
 name: Atualizar índices
 
 on:
