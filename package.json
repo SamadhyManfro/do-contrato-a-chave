@@ -1,14 +1,14 @@
 {
   "name": "do-contrato-a-chave",
   "productName": "Do Contrato à Chave",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "Acompanhe imóveis comprados na planta: parcelas corrigidas pelo CUB/INCC, previsão, financiamento, IR e rentabilidade.",
   "main": "src/main/main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
     "test": "node --test tests/",
-    "portatil": "electron-builder --win"
+    "portatil": "node scripts/preparar-portatil.mjs && electron-builder --win"
   },
   "dependencies": {
     "chart.js": "^4.4.0",
