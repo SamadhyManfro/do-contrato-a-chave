@@ -36,10 +36,11 @@ O app pergunta onde guardar a cópia de segurança: uma pasta do computador (de 
 - **Correção automática**: CUB/m² do estado (projeto-padrão e desoneração configuráveis), INCC-DI, INCC-M, IPCA, IGP-M. Tem mês-base, defasagem do contrato e troca de índice + juros depois das chaves.
 - **Previsão**: valores dos próximos meses com índice projetado (média de 12 meses ou taxa fixa), em três cenários (otimista / base / pessimista).
 - **Financiamento nas chaves**: compara SAC e Price (juros, TR, seguros, CET, renda, amortização extra) e pode incluir as parcelas do banco no plano.
-- **Remessas em euro**: para quem envia dinheiro do exterior, anota os euros enviados e os reais recebidos e mostra a cotação de cada envio, a média e a diferença para a cotação do mês (Banco Central). As remessas ligadas a um imóvel entram no **Resultado em euros** da análise de venda, que separa o ganho do imóvel do ganho com o câmbio.
+- **Remessas**: para quem envia dinheiro do exterior, anota os euros enviados e os reais recebidos e mostra a cotação de cada envio, a média e a diferença para a cotação do mês (Banco Central). As remessas ligadas a um imóvel entram no **Resultado em euros** da análise de venda, que separa o ganho do imóvel do ganho com o câmbio.
 - **Custos extras**: ITBI, escritura, registro, condomínio, IPTU etc.
 - **Análise**: lucro, ROI, TIR (XIRR), comparação com o mesmo dinheiro no CDI (bruto e líquido de IR), em euro e em bitcoin, avaliações de mercado, simulação e registro de venda.
 - **Imposto de Renda na venda**: estimativa com alíquotas progressivas, fator de redução por tempo e isenções (único imóvel até R$ 440 mil; reinvestimento em 180 dias).
+- **Imóveis vendidos**: ficam numa aba própria, com o lucro de cada um e o total, e saem do menu e da lista do Painel.
 - **Calendário e alertas**: vencimentos do mês, notificação do Windows (com o app aberto) e exportação .ics para Google Agenda/Outlook.
 - **Documentos**: cópias de contratos, boletos e comprovantes, ligadas ao imóvel ou à parcela. Ficam com o nome original em `anexos\<nome do imóvel>`, e do mesmo jeito no backup e no Google Drive. Se o imóvel mudar de nome, a pasta acompanha.
 - **Índices**: buscados ao abrir o app (a cada 12 h) e editáveis manualmente.

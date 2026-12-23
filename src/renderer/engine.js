@@ -703,13 +703,34 @@ export function indicesNecessarios(data) {
 /** Lê "27.248,78", "27248,78", "27.248", "27248.78" e "27,248.78" (extratos em formato inglês). */
 export function lerDinheiro(txt) {
   if (typeof txt === 'number') return txt;
-  let s = String(txt ?? '').replace(/[R$€\s]/g, '');
+  let s = String(txt ?? '').replace(/[R$€\s]/g, '').replace(/[.,]$/, '');
   const v = s.lastIndexOf(','), p = s.lastIndexOf('.');
   if (v >= 0 && p >= 0) s = v > p ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, ''); // o último separador é o dos centavos
   else if (v >= 0) s = /^-?\d{1,3}(,\d{3}){2,}$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
   else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); // 27.248 = vinte e sete mil
+  else if (/^-?\d{1,3}(\.\d{3})+\.\d{1,2}$/.test(s)) s = s.replace(/\.(?=.*\.)/g, ''); // 1.234.50: o último ponto é o dos centavos
   const n = Number(s);
   return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * Põe os pontos de milhar enquanto a pessoa digita: 650000 → 650.000; 1234,5 → 1.234,5.
+ * `ponto`: a pessoa digitou um ponto e ainda não dá para saber se é de milhar (650.000) ou de centavos (650.50).
+ */
+export function formatarDigitando(txt, cursor = txt.length, ponto = false) {
+  const milhar = (d) => (d.replace(/^0+(?=\d)/, '')).replace(/\B(?=(\d{3})+$)/g, '.');
+  const digitos = (s) => s.replace(/\D/g, ''), sinal = /^\s*-/.test(txt) ? '-' : '', v = txt.indexOf(','), p = txt.lastIndexOf('.');
+  const pendente = ponto && v < 0 && p >= 0 && digitos(txt.slice(p)).length < 3 && digitos(txt.slice(0, p)) !== '';
+  const corte = pendente ? p : v;
+  const texto = sinal + (corte < 0 ? milhar(digitos(txt)) : `${milhar(digitos(txt.slice(0, corte))) || '0'}${txt[corte]}${digitos(txt.slice(corte)).slice(0, 2)}`);
+  // o cursor continua com a mesma quantidade de algarismos à direita
+  let direita = digitos(txt.slice(cursor)).length;
+  const sobra = corte < 0 ? 0 : Math.max(0, digitos(txt.slice(corte)).length - 2);
+  direita = Math.max(0, direita - sobra);
+  let pos = texto.length;
+  while (direita > 0 && pos > 0) if (/\d/.test(texto[--pos])) direita--;
+  if (corte >= 0 && cursor <= corte && pos > texto.lastIndexOf(txt[corte])) pos = texto.lastIndexOf(txt[corte]);
+  return { texto, cursor: pos, ponto: pendente };
 }
 
 // ---------- remessas em euro ----------

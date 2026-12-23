@@ -268,4 +268,21 @@ test('valores em reais digitados de vários jeitos', () => {
   for (const [txt, v] of [['27.248,78', 27248.78], ['27248,78', 27248.78], ['27248.78', 27248.78], ['27,248.78', 27248.78], ['27.248', 27248],
     ['1.089.950,68', 1089950.68], ['1,089,950.68', 1089950.68], ['1.089.950', 1089950], ['R$ 3.159,27', 3159.27], ['3159', 3159], ['12,5', 12.5], ['12.5', 12.5], ['', 0], ['abc', 0], [5, 5]])
     assert.equal(E.lerDinheiro(txt), v, txt);
+  assert.equal(E.lerDinheiro('1.234.50'), 1234.5); assert.equal(E.lerDinheiro('650.'), 650); assert.equal(E.lerDinheiro('1.234,'), 1234);
+});
+
+test('valor formatado enquanto se digita', () => {
+  // simula as teclas, uma a uma, com o cursor (| marca a posição; < apaga)
+  const digitar = (teclas, ini = '|') => {
+    let cur = ini.indexOf('|'), txt = ini.replace('|', ''), ponto = false;
+    for (const k of teclas) {
+      if (k === '<') { if (!cur) continue; txt = txt.slice(0, cur - 1) + txt.slice(cur); cur--; } else { txt = txt.slice(0, cur) + k + txt.slice(cur); cur++; }
+      ({ texto: txt, cursor: cur, ponto } = E.formatarDigitando(txt, cur, ponto || k === '.'));
+    }
+    return txt.slice(0, cur) + '|' + txt.slice(cur);
+  };
+  for (const [teclas, sai, ini] of [['650000', '650.000|'], ['1234567,89', '1.234.567,89|'], ['1234,567', '1.234,56|'], ['650.000', '650.000|'], ['650.000,5', '650.000,5|'], ['6150.5', '6.150.5|'], ['1.234.567', '1.234.567|'],
+    ['<', '123|', '1.234|'], ['<<<<<<', '|', '650.000|'], ['0', '0|'], ['05', '5|'], [',5', '0,5|'], ['abc', '|'], ['9', '1.9|23.456,00', '1|23.456,00'], ['<', '|23.456,00', '1|23.456,00'], [',', '650,|00', '650|.000'], ['7', '650.000,7|0', '650.000,|00']])
+    assert.equal(digitar(teclas, ini), sai, `${ini || ''} ${teclas}`);
+  assert.equal(E.lerDinheiro('6.150.5'), 6150.5);
 });

@@ -151,16 +151,33 @@ function inText(obj, key, opts = {}) {
 }
 /** Ao sair do campo, mostra o valor com pontos e centavos (vazio continua vazio). */
 function formatarDinheiro(el) { if (el.value.trim()) el.value = num(E.lerDinheiro(el.value)); }
+/** Pontos e vírgula aparecem durante a digitação. `vale` permite ligar só em alguns casos. */
+function mascaraDinheiro(el, vale = () => true) {
+  let ponto = false, avisado = el.value;
+  el.addEventListener('input', (e) => {
+    if (!vale()) return;
+    if (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop') { ponto = false; formatarDinheiro(el); return; }
+    const r = E.formatarDigitando(el.value, el.selectionStart ?? el.value.length, ponto || e.data === '.');
+    ponto = r.ponto;
+    if (r.texto !== el.value) { el.value = r.texto; el.setSelectionRange(r.cursor, r.cursor); }
+  });
+  // o navegador pode não avisar a mudança quando o texto foi formatado durante a digitação
+  const avisar = () => { if (el.value !== avisado) el.dispatchEvent(new Event('change')); };
+  el.addEventListener('change', () => { ponto = false; avisado = el.value; });
+  el.addEventListener('blur', avisar);
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter') avisar(); });
+  return el;
+}
 /** Campo de valor solto (janelas): valor inicial opcional. */
 function campoDinheiro(valor = null) {
-  return h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,00', value: valor == null ? '' : num(valor), onchange: (e) => formatarDinheiro(e.target) });
+  return mascaraDinheiro(h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,00', value: valor == null ? '' : num(valor), onchange: (e) => formatarDinheiro(e.target) }));
 }
 function inMoney(obj, key, opts = {}) {
-  const v = obj[key];
-  return h('input', {
-    type: 'text', inputmode: 'decimal', value: v === '' || v == null ? '' : num(v), placeholder: opts.placeholder || '0,00',
+  const v = obj[key], vazio = v === '' || v == null || (!opts.allowEmpty && !Number(v)); // sem valor: campo em branco, com o exemplo em cinza
+  return mascaraDinheiro(h('input', {
+    type: 'text', inputmode: 'decimal', value: vazio ? '' : num(v), placeholder: opts.placeholder || '0,00',
     onchange: (e) => { obj[key] = e.target.value.trim() === '' && opts.allowEmpty ? '' : E.lerDinheiro(e.target.value); formatarDinheiro(e.target); commit(opts); },
-  });
+  }));
 }
 function inNum(obj, key, opts = {}) {
   return h('input', { type: 'number', step: opts.step || 'any', min: opts.min, placeholder: opts.placeholder, value: obj[key] ?? '', onchange: (e) => { obj[key] = e.target.value === '' ? '' : Number(e.target.value); commit(opts); } });
@@ -303,18 +320,15 @@ function renderSidebar() {
   const item = (label, onclick, active, sub, extra) => h('button', { class: 'nav-item' + (active ? ' active' : ''), onclick },
     h('span', { class: 'grow' }, h('span', null, label), sub ? h('span', { class: 'sub' }, sub) : null, extra));
 
-  const imoveis = state.data.imoveis.map(p => {
-    let sub = '', frac = 0;
-    if (p.venda?.data) sub = 'Vendido';
-    else {
-      const ps = E.calcularParcelas(p, c);
-      const pago = ps.filter(x => x.pago).reduce((s, x) => s + x.valorEfetivo, 0);
-      const total = ps.reduce((s, x) => s + x.valorEfetivo, 0);
-      frac = total ? pago / total : 0;
-      sub = ps.length ? `${pct(frac, 0)} pago` : 'Sem parcelas';
-    }
+  const vendidos = state.data.imoveis.filter(p => p.venda?.data);
+  const imoveis = state.data.imoveis.filter(p => !p.venda?.data).map(p => {
+    const ps = E.calcularParcelas(p, c);
+    const pago = ps.filter(x => x.pago).reduce((s, x) => s + x.valorEfetivo, 0);
+    const total = ps.reduce((s, x) => s + x.valorEfetivo, 0);
+    const frac = total ? pago / total : 0;
+    const sub = ps.length ? `${pct(frac, 0)} pago` : 'Sem parcelas';
     return item(p.nome || 'Sem nome', () => go('imovel', p.id), v.tipo === 'imovel' && v.id === p.id, sub,
-      !p.venda?.data ? h('div', { class: 'mini-bar' }, h('i', { style: { width: `${Math.round(frac * 100)}%` } })) : null);
+      h('div', { class: 'mini-bar' }, h('i', { style: { width: `${Math.round(frac * 100)}%` } })));
   });
 
   const nAlertas = E.alertas(state.data, c).length;
@@ -326,9 +340,10 @@ function renderSidebar() {
 
   $side.replaceChildren(
     h('div', { class: 'brand' }, h('img', { class: 'brand-mark', src: 'icon.png', alt: '' }), 'Do Contrato à Chave'),
-    item('Painel', () => go('painel'), v.tipo === 'painel'),
-    item('Calendário', () => go('calendario'), v.tipo === 'calendario', nAlertas ? `${nAlertas} alerta(s)` : null),
-    item('Remessas em euro', () => go('remessas'), v.tipo === 'remessas'),
+    item('Painel', () => go('painel'), v.tipo === 'painel', nAlertas ? (nAlertas === 1 ? '1 alerta' : `${nAlertas} alertas`) : null),
+    item('Calendário', () => go('calendario'), v.tipo === 'calendario'),
+    item('Remessas', () => go('remessas'), v.tipo === 'remessas'),
+    item(`Imóveis vendidos${vendidos.length ? ` (${vendidos.length})` : ''}`, () => go('vendidos'), v.tipo === 'vendidos' || (v.tipo === 'imovel' && vendidos.some(p => p.id === v.id))),
     h('div', { class: 'nav-section' }, 'Imóveis'),
     ...imoveis,
     h('button', { class: 'nav-item nav-add', onclick: novoImovel }, '+ Adicionar imóvel'),
@@ -452,16 +467,36 @@ function viewPainel() {
               h('td', { class: 'num' }, brl(par.valorCorrigido), par.estimado ? h('span', { class: 'muted', title: 'Índice projetado' }, ' *') : null),
               h('td', { class: 'num' }, h('button', { class: 'btn sm', onclick: () => modalPagar(p, par) }, 'Pagar'))))))) : h('p', { class: 'muted' }, 'Nenhum vencimento em aberto.')),
         h('div', { class: 'card' },
-          h('h2', null, 'Imóveis'), h('p', { class: 'hint' }, 'Clique para abrir'),
-          h('div', { class: 'prop-cards' }, analises.map(([p, a]) => h('div', { class: 'prop-card', onclick: () => go('imovel', p.id) },
-            h('h3', null, p.nome), h('div', { class: 'muted small' }, [p.construtora, p.cidade && `${p.cidade}/${p.uf}`].filter(Boolean).join(' · ') || E.nomeIndice(E.indexKey(p, 'obra'))),
-            h('div', { class: 'progress', style: { margin: '10px 0 6px' } }, h('i', { style: { width: `${Math.round((a.vendido ? 1 : a.pctPago) * 100)}%` } })),
-            h('div', { class: 'kv small' },
-              h('span', null, a.vendido ? 'Vendido em' : 'Pago'), h('span', null, a.vendido ? fmtData(p.venda.data) : `${pct(a.pctPago, 0)} · ${brl0(a.totalPagoParcelas)}`),
-              h('span', null, a.vendido ? 'Lucro' : 'Lucro estimado'), h('span', { class: a.lucro >= 0 ? 'pos' : 'neg' }, brl0(a.lucro)),
-              h('span', null, 'TIR'), h('span', null, a.tir != null ? `${pct(a.tir, 1)} a.a.` : '—'))))))),
+          h('h2', null, 'Imóveis'), h('p', { class: 'hint' }, ativos.length ? 'Clique para abrir' : 'Nenhum imóvel em andamento.'),
+          h('div', { class: 'prop-cards' }, analises.filter(([, a]) => !a.vendido).map(([p, a]) => cartaoImovel(p, a))),
+          ativos.length < analises.length ? h('p', { class: 'small' }, h('button', { class: 'link', onclick: () => go('vendidos') }, `Ver imóveis vendidos (${analises.length - ativos.length})`)) : null)),
     ),
   ];
+}
+function cartaoImovel(p, a) {
+  return h('div', { class: 'prop-card', onclick: () => go('imovel', p.id) },
+    h('h3', null, p.nome), h('div', { class: 'muted small' }, [p.construtora, p.cidade && `${p.cidade}/${p.uf}`].filter(Boolean).join(' · ') || E.nomeIndice(E.indexKey(p, 'obra'))),
+    a.vendido ? h('div', { style: { height: '8px' } }) : h('div', { class: 'progress', style: { margin: '10px 0 6px' } }, h('i', { style: { width: `${Math.round(a.pctPago * 100)}%` } })),
+    h('div', { class: 'kv small' },
+      h('span', null, a.vendido ? 'Vendido em' : 'Pago'), h('span', null, a.vendido ? fmtData(p.venda.data) : `${pct(a.pctPago, 0)} · ${brl0(a.totalPagoParcelas)}`),
+      a.vendido ? [h('span', null, 'Investido'), h('span', null, brl0(a.investido)), h('span', null, 'Recebido líquido'), h('span', null, brl0(a.recebidoLiquido))] : null,
+      h('span', null, a.vendido ? 'Lucro' : 'Lucro estimado'), h('span', { class: a.lucro >= 0 ? 'pos' : 'neg' }, brl0(a.lucro)),
+      h('span', null, 'TIR'), h('span', null, a.tir != null ? `${pct(a.tir, 1)} a.a.` : '—')));
+}
+
+// ================= IMÓVEIS VENDIDOS =================
+function viewVendidos() {
+  const c = ctx(), lista = state.data.imoveis.filter(p => p.venda?.data).sort((a, b) => b.venda.data.localeCompare(a.venda.data)).map(p => [p, analisePadrao(p, c)]);
+  if (!lista.length) return [pageHead('Imóveis vendidos'), h('div', { class: 'page-body' }, h('div', { class: 'card empty' },
+    h('p', null, 'Nenhum imóvel vendido ainda.'), h('p', null, 'Quando você registrar uma venda, na aba Análise e venda do imóvel, ele sai do menu e aparece aqui.')))];
+  const soma = (k) => lista.reduce((s, [, a]) => s + (a[k] || 0), 0), investido = soma('investido'), lucro = soma('lucro');
+  return [pageHead('Imóveis vendidos', 'Clique em um imóvel para ver os detalhes ou desfazer a venda'),
+    h('div', { class: 'page-body' }, h('div', { class: 'tiles' },
+      tile('Vendidos', String(lista.length), lista.length === 1 ? 'imóvel' : 'imóveis'),
+      tile('Total investido', brl0(investido), 'Parcelas pagas + custos extras'),
+      tile('Recebido líquido', brl0(soma('recebidoLiquido')), 'Após corretagem, saldo devedor e IR'),
+      tile('Lucro', brl0(lucro), investido ? `${pct(lucro / investido, 1)} sobre o investido` : '', lucro >= 0 ? 'good' : 'bad')),
+    h('div', { class: 'prop-cards' }, lista.map(([p, a]) => cartaoImovel(p, a))))];
 }
 
 // ================= ALERTAS E CALENDÁRIO =================
@@ -805,7 +840,7 @@ function modalParcela(p, par) {
   const t = novo ? { tipo: 'balao', vencimento: E.addMonths(ctx().hoje, 1), valorBase: 0, descricao: '', corrige: true, pago: null } : { ...orig, pago: orig.pago ? { ...orig.pago } : null };
   const tipo = h('select', null, Object.entries(E.TIPOS_PARCELA).map(([k, l]) => h('option', { value: k, selected: k === t.tipo }, l)));
   const venc = h('input', { type: 'month', value: t.vencimento });
-  const val = campoDinheiro(t.valorBase);
+  const val = campoDinheiro(t.valorBase || null);
   const desc = h('input', { type: 'text', value: t.descricao || '' });
   const corr = h('input', { type: 'checkbox', checked: t.corrige !== false });
   const pagoChk = h('input', { type: 'checkbox', checked: !!t.pago });
@@ -1184,7 +1219,7 @@ function abaAnalise(p) {
         h('div', { class: 'actions', style: { marginTop: '14px' } },
           h('button', { class: 'btn primary', onclick: () => {
             if (!vendaForm.data || !Number(vendaForm.valor)) return toast('Informe data e valor de venda');
-            p.venda = { ...vendaForm }; commit(); toast('Venda registrada');
+            p.venda = { ...vendaForm }; commit(); toast(a.vendido ? 'Venda atualizada' : 'Venda registrada. O imóvel agora fica em Imóveis vendidos');
           } }, a.vendido ? 'Atualizar venda' : 'Registrar venda'),
           a.vendido ? h('button', { class: 'btn danger', onclick: () => confirmar('Desfazer o registro de venda?', () => { p.venda = null; commit(); }, 'Desfazer') }, 'Desfazer venda') : null))),
   ];
@@ -1240,7 +1275,7 @@ function abaContrato(p) {
         field('Cidade', inText(p, 'cidade')),
         field('Estado (UF)', inSelect(p, 'uf', E.UFS.map(u => [u, u]), reIdx), p.indiceObra === 'CUB' && !E.UFS_CUB_CBIC.includes(p.uf) ? 'CUB deste estado não está na CBIC: informe manualmente em Índices.' : null),
         field('Data do contrato', inDate(p, 'dataContrato')),
-        field('Valor total do imóvel (R$)', inMoney(p, 'valorTotal'), 'Preço de compra no contrato'),
+        field('Valor total do imóvel (R$)', inMoney(p, 'valorTotal', { placeholder: 'ex.: 650.000,00' }), 'Preço de compra no contrato'),
         field('Dia do vencimento', inNum(p, 'diaVencimento', { step: 1, min: 1, placeholder: '10' }), 'Dia do mês em que as parcelas vencem (usado nos alertas)'),
       )),
     h('div', { class: 'card' },
@@ -1333,7 +1368,7 @@ function viewIndices() {
           h('div', { class: 'form' },
             field('Índice', inSelect(manual, 'key', chaves.filter(k => !E.ATIVOS[k]).map(k => [k, E.nomeIndice(k)]), { rerender: false })),
             field('Mês', inMonth(manual, 'mes', { rerender: false })),
-            field('Valor', inText(manual, 'valor', { rerender: false, placeholder: 'CUB em R$/m² ou variação em %' }))),
+            field('Valor', mascaraDinheiro(inText(manual, 'valor', { rerender: false, placeholder: 'CUB em R$/m² ou variação em %' }), () => manual.key.startsWith('CUB:')))),
           h('div', { class: 'actions', style: { marginTop: '12px' } },
             h('button', { class: 'btn primary', onclick: () => {
               const v = manual.key.startsWith('CUB:') ? E.lerDinheiro(manual.valor) : parseNum(manual.valor);
@@ -1550,7 +1585,7 @@ function viewRemessas() {
   const s = E.resumoRemessas(d), nova = camposRemessa();
   const nome = (id) => d.imoveis.find(p => p.id === id)?.nome || '';
   return [
-    pageHead('Remessas em euro', 'Quanto você enviou em euros, quanto recebeu em reais e a que cotação'),
+    pageHead('Remessas', 'Quanto você enviou em euros, quanto recebeu em reais e a que cotação'),
     h('div', { class: 'page-body' }, h('div', { class: 'tiles' },
       tile('Total enviado', eur(s.eur), `${s.lista.length} remessa(s)`),
       tile('Total recebido', brl(s.brl)),
@@ -1741,7 +1776,7 @@ function render() {
   if (inicio) return $main.replaceChildren(viewInicio());
   renderSidebar();
   const v = state.view.tipo;
-  const conteudo = v === 'imovel' ? viewImovel() : v === 'indices' ? viewIndices() : v === 'calendario' ? viewCalendario() : v === 'config' ? viewConfig() : v === 'remessas' ? viewRemessas() : viewPainel();
+  const conteudo = v === 'imovel' ? viewImovel() : v === 'indices' ? viewIndices() : v === 'calendario' ? viewCalendario() : v === 'config' ? viewConfig() : v === 'remessas' ? viewRemessas() : v === 'vendidos' ? viewVendidos() : viewPainel();
   const scroll = $main.scrollTop;
   $main.replaceChildren(...[avisoVersao(), conteudo].flat(Infinity).filter(Boolean));
   $main.scrollTop = scroll;

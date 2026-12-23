@@ -307,7 +307,7 @@ function rodarSmoke(win) {
         await js(`[...document.querySelectorAll('.tab')].find(b => b.textContent === ${JSON.stringify(aba)}).click()`);
         await shot(`${n}-${aba.split(' ')[0].toLowerCase()}`);
       }
-      await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Painel').click()`);
+      await js(`[...document.querySelectorAll('button')].find(b => b.textContent.startsWith('Painel')).click()`);
       await shot('08-painel');
       await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Índices').click()`);
       await shot('09-indices');
@@ -315,7 +315,7 @@ function rodarSmoke(win) {
       const ir = () => js(`document.querySelector('.ir-total').textContent`);
       const set = (rotulo, v) => js(`(() => { const c = [...document.querySelectorAll('.field')].find(x => x.querySelector('label')?.textContent === ${JSON.stringify(rotulo)}).querySelector('input,select'); c.value = ${JSON.stringify(v)}; c.dispatchEvent(new Event('change')); })()`);
       await clicar('Calendário'); await shot('10-calendario');
-      await clicar('Remessas em euro'); await wait(200);
+      await clicar('Remessas'); await wait(200);
       await js(`(() => { const i = document.querySelectorAll('.card .inline input'); i[0].value = '2026-01-15'; i[1].value = '1.000'; i[2].value = '6150,5'; const s = document.querySelector('.card .inline select'); s.value = s.options[1].value; for (const x of [i[1], i[2]]) { x.dispatchEvent(new Event('input')); x.dispatchEvent(new Event('change')); } })()`);
       const cot = await js(`document.querySelector('.cotacao-remessa').textContent`);
       await clicar('Adicionar', '.card button'); await wait(400); await shot('10b-remessas');
