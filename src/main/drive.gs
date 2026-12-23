@@ -9,7 +9,7 @@ var PASTA = '__PASTA__';
 var MANTER = 30; // cópias dos dados por computador; as mais antigas vão para a lixeira do Drive
 var NOME_DOCUMENTOS = 'Documentos - Do Contrato à Chave';
 var NOME_REGISTRO = 'Registro - Do Contrato à Chave';
-var CODIGO = 2; // versão deste código, para o app avisar quando for preciso trocar
+var CODIGO = 3; // versão deste código, para o app avisar quando for preciso trocar
 var PARTE = 6 * 1024 * 1024; // os documentos voltam para o app em partes deste tamanho
 
 /** Execute esta função uma vez (botão Executar) para o Google pedir a autorização. Ela cria a planilha de registro. */
@@ -26,7 +26,7 @@ function doPost(e) {
   try {
     var d = JSON.parse(e.postData.contents);
     if (d.chave !== CHAVE) throw new Error('CHAVE_INVALIDA');
-    var acoes = { testar: testar, documentos: listarDocumentos, documento: gravarDocumento, dados: gravarDados, copias: listarCopias, baixar: baixar };
+    var acoes = { testar: testar, documentos: listarDocumentos, documento: gravarDocumento, dados: gravarDados, copias: listarCopias, baixar: baixar, arrumar: arrumar };
     if (!Object.prototype.hasOwnProperty.call(acoes, d.acao)) throw new Error('Pedido desconhecido');
     trava.waitLock(60000);
     r = acoes[d.acao](abrirPasta(), d);
@@ -69,12 +69,59 @@ function testar(pasta) {
   return { pasta: pasta.getName() };
 }
 
+/** Subpasta com o nome do imóvel. */
+function pastaDoImovel(raiz, nome) {
+  var it = raiz.getFoldersByName(String(nome));
+  while (it.hasNext()) { var p = it.next(); if (!p.isTrashed()) return p; }
+  p = raiz.createFolder(String(nome));
+  p.setDescription('app-imovel');
+  return p;
+}
+
+/** Documentos do app, soltos (versões antigas) ou na pasta de cada imóvel. */
+function documentosDoApp(pasta) {
+  var raiz = pastaDocumentos(pasta), lista = arquivosDoApp(raiz, 'app-documento:'), it = raiz.getFolders();
+  while (it.hasNext()) {
+    var p = it.next();
+    if (p.isTrashed()) continue;
+    arquivosDoApp(p, 'app-documento:').forEach(function (x) { x.pasta = p.getName(); lista.push(x); });
+  }
+  return lista;
+}
+
+/** Deixa cada documento na pasta do imóvel e com o nome original. Trabalha em partes, porque o Google limita o tempo. */
+function arrumar(pasta, d) {
+  var raiz = pastaDocumentos(pasta), docs = {}, pastas = {}, feitos = 0, falta = false;
+  documentosDoApp(pasta).forEach(function (x) { docs[x.info] = x; });
+  d.documentos.forEach(function (x) {
+    var doc = docs[x.chave];
+    if (!doc || (doc.pasta === x.pasta && doc.arquivo.getName() === x.nome)) return;
+    if (feitos >= 60) { falta = true; return; }
+    feitos++;
+    if (doc.pasta !== x.pasta) doc.arquivo.moveTo(pastas[x.pasta] = pastas[x.pasta] || pastaDoImovel(raiz, x.pasta));
+    if (doc.arquivo.getName() !== x.nome) doc.arquivo.setName(x.nome);
+  });
+  if (!falta) {
+    var it = raiz.getFolders(); // pasta com o nome antigo do imóvel, já sem nada dentro
+    while (it.hasNext()) { var p = it.next(); if (!p.isTrashed() && p.getDescription() === 'app-imovel' && vazia(p)) p.setTrashed(true); }
+  }
+  return { falta: falta };
+}
+
+function vazia(p) {
+  var a = p.getFiles(), s = p.getFolders();
+  while (a.hasNext()) if (!a.next().isTrashed()) return false;
+  while (s.hasNext()) if (!s.next().isTrashed()) return false;
+  return true;
+}
+
 function listarDocumentos(pasta) {
-  return { documentos: arquivosDoApp(pastaDocumentos(pasta), 'app-documento:').map(function (x) { return { chave: x.info, id: x.arquivo.getId() }; }) };
+  return { documentos: documentosDoApp(pasta).map(function (x) { return { chave: x.info, id: x.arquivo.getId() }; }) };
 }
 
 function gravarDocumento(pasta, d) {
-  var a = pastaDocumentos(pasta).createFile(Utilities.newBlob(Utilities.base64Decode(d.b64), 'application/octet-stream', String(d.nome)));
+  var raiz = pastaDocumentos(pasta);
+  var a = (d.pasta ? pastaDoImovel(raiz, d.pasta) : raiz).createFile(Utilities.newBlob(Utilities.base64Decode(d.b64), 'application/octet-stream', String(d.nome)));
   a.setDescription('app-documento:' + d.documento);
   return {};
 }
@@ -165,7 +212,7 @@ function listarCopias(pasta) {
 
 /** Entrega só arquivos que o app gravou nesta pasta, nunca outro arquivo do Drive. */
 function baixar(pasta, d) {
-  var achado = arquivosDoApp(pasta, 'app-dados:').concat(arquivosDoApp(pastaDocumentos(pasta), 'app-documento:'))
+  var achado = arquivosDoApp(pasta, 'app-dados:').concat(documentosDoApp(pasta))
     .filter(function (x) { return x.arquivo.getId() === d.id; })[0];
   if (!achado) throw new Error('Esta cópia não está mais na pasta');
   var bytes = achado.arquivo.getBlob().getBytes(), de = Number(d.de) || 0;

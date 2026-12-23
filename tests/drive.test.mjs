@@ -136,3 +136,27 @@ test('drive: código antigo e falta de permissão não impedem a cópia, e o his
   assert.equal((await A.d.enviar(dados('Apto 2', []))).ok, true); assert.equal(g.vivos('registro').length, 1);
   assert.equal(A.d.status().registroErro, null); assert.equal(g.aba('Histórico').length, 3);
 });
+
+test('drive: documentos com nome original na pasta do imóvel, inclusive os que já estavam lá', async (t) => {
+  const { g, pc, usar } = await montar(t);
+  const lista = (x) => x.imoveis.flatMap(i => i.anexos.map(a => ({ chave: i.id + '/' + a.arquivo, caminho: path.join(raiz, a.arquivo), nome: a.nome, local: i.nome + '/' + a.nome })));
+  const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'dcc-docs-')); t.after(() => fs.rmSync(raiz, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(raiz, 'a1.pdf'), 'um'); fs.writeFileSync(path.join(raiz, 'a2.pdf'), 'dois');
+  const A = pc('a', { lista }), a1 = { arquivo: 'a1.pdf', nome: 'Contrato.doc.pdf' }, a2 = { arquivo: 'a2.pdf', nome: 'boleto.pdf' };
+  const onde = () => g.vivos('documento').map(d => g.itens.get(d.pai).nome + '/' + d.nome).sort();
+  // código da versão 0.9.6
+  g.trocarCodigo = (c) => c.replace('var CODIGO = 3', 'var CODIGO = 2').replace(', arrumar: arrumar', '');
+  await A.ligar(); assert.equal((await A.d.enviar(dados('Vila Exemplo', [a1]))).ok, true);
+  assert.deepEqual(onde(), ['Documentos - Do Contrato à Chave/Contrato.doc [a1].pdf']); assert.equal(A.d.status().codigoAntigo, true);
+  // código novo: arruma o que já estava e envia o próximo direto no lugar
+  g.trocarCodigo = (c) => c; usar(A.d.scriptAtual());
+  assert.equal((await A.d.enviar(dados('Vila Exemplo', [a1]), true)).ok, true); assert.deepEqual(onde(), ['Vila Exemplo/Contrato.doc.pdf']);
+  assert.equal((await A.d.enviar(dados('Vila Exemplo', [a1, a2]))).ok, true); assert.deepEqual(onde(), ['Vila Exemplo/Contrato.doc.pdf', 'Vila Exemplo/boleto.pdf']);
+  const n = g.pedidos.length; assert.equal((await A.d.enviar(dados('Vila Exemplo', [a1, a2]))).igual, true); assert.equal(g.pedidos.length, n);
+  // imóvel renomeado: a pasta acompanha e a antiga, vazia, sai
+  assert.equal((await A.d.enviar(dados('Outro', [a1, a2]))).ok, true); assert.deepEqual(onde(), ['Outro/Contrato.doc.pdf', 'Outro/boleto.pdf']);
+  assert.ok([...g.itens.values()].filter(x => x.pasta && x.nome === 'Vila Exemplo').every(x => x.lixo));
+  // restaura de dentro das pastas
+  fs.rmSync(path.join(raiz, 'a1.pdf')); const [c] = await A.d.copias(); assert.equal((await A.d.restaurar(c.id)).documentos, 1);
+  assert.equal(fs.readFileSync(path.join(raiz, 'a1.pdf'), 'utf8'), 'um');
+});

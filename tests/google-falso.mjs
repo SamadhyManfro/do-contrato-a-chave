@@ -4,7 +4,7 @@ import vm from 'node:vm';
 
 /** @param lerCodigo devolve o código que a pessoa "publicou" no Apps Script */
 export async function criarGoogleFalso(lerCodigo) {
-  const g = { itens: new Map(), pedidos: [], semEspaco: false, negarPasta: false, semAcesso: false, falharDepois: null, semPlanilhas: false, propriedades: {}, trocarCodigo: (c) => c };
+  const g = { itens: new Map(), pedidos: [], semEspaco: false, negarPasta: false, semAcesso: false, falharDepois: null, semPlanilhas: false, propriedades: {}, trocarCodigo: (c) => c, demora: () => 0 };
   let n = 0;
   const it = (l) => { let i = 0; return { hasNext: () => i < l.length, next: () => l[i++] }; };
   const filhos = (pai, pasta) => [...g.itens.values()].filter(x => x.pai === pai && x.pasta === pasta).map(api);
@@ -16,7 +16,7 @@ export async function criarGoogleFalso(lerCodigo) {
       setDescription: (t) => { o.descricao = t; return a; }, setTrashed: (v) => { o.lixo = v; return a; }, moveTo: (p) => { o.pai = p.getId(); return a; },
       setContent: (t) => { gravavel(); o.conteudo = Buffer.from(t); o.quando = new Date(Date.now() + ++n); return a; },
       getBlob: () => ({ getBytes: () => [...new Int8Array(o.conteudo)] }), // o Apps Script usa bytes com sinal
-      getFiles: () => it(filhos(o.id, false)), getFoldersByName: (nome) => it(filhos(o.id, true).filter(x => x.getName() === nome)),
+      setName: (n) => { o.nome = n; return a; }, getFolders: () => it(filhos(o.id, true)), getFiles: () => it(filhos(o.id, false)), getFoldersByName: (nome) => it(filhos(o.id, true).filter(x => x.getName() === nome)),
       createFolder: (nome) => { if (g.negarPasta) throw new Error('Access denied: DriveApp.'); return api(novo({ pai: o.id, pasta: true, nome })); },
       createFile: (x, texto) => { gravavel(); return api(novo(typeof x === 'string' ? { pai: o.id, pasta: false, nome: x, conteudo: Buffer.from(texto) } : { pai: o.id, pasta: false, nome: x.nome, conteudo: Buffer.from(x.bytes) })); },
     };
@@ -51,12 +51,12 @@ export async function criarGoogleFalso(lerCodigo) {
   const srv = http.createServer((q, r) => {
     const partes = []; q.on('data', x => partes.push(x)); q.on('end', () => {
       if (q.method === 'GET') return r.end(respostas.get(q.url) ?? 'nada');
-      const corpo = Buffer.concat(partes).toString(), acao = JSON.parse(corpo).acao;
+      const corpo = Buffer.concat(partes).toString(), acao = JSON.parse(corpo).acao, espera = g.demora(corpo);
       g.pedidos.push(acao);
       const saida = g.semAcesso ? '<html>Fazer login</html>' : vm.runInNewContext(`${g.trocarCodigo(lerCodigo())}\n;doPost(pedido).texto`, { ...servicos, pedido: { postData: { contents: corpo } } });
       if (g.falharDepois === acao) { g.falharDepois = null; return q.socket.destroy(); } // gravou, mas a resposta se perdeu
       const volta = `/resposta/${++n}`; respostas.set(volta, saida);
-      r.writeHead(302, { Location: volta }); r.end();
+      setTimeout(() => { r.writeHead(302, { Location: volta }); r.end(); }, espera);
     });
   });
   await new Promise(ok => srv.listen(0, '127.0.0.1', ok));

@@ -277,3 +277,13 @@ code { color: var(--text); }
 .salvo-ind .spin { flex: none; }
 .salvo-ind.ok { color: #7fd6a4; }
 .salvo-ind.err { color: #f3a3a3; }
+
+/* primeira abertura */
+body.inicio #sidebar { display: none; }
+.inicio-tela { max-width: 860px; margin: 0 auto; padding: 72px 32px 40px; }
+.inicio-tela .subtitle { max-width: 640px; margin: 8px 0 28px; line-height: 1.5; }
+.inicio-opcoes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.inicio-opcoes .card { display: flex; flex-direction: column; align-items: flex-start; margin: 0; }
+.inicio-opcoes .card > .btn { margin-top: auto; }
+.escolhido { margin: 0 0 14px; color: var(--good); overflow-wrap: anywhere; }
+.inicio-fim { display: flex; align-items: center; gap: 20px; margin-top: 28px; }

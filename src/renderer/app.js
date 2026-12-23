@@ -356,6 +356,39 @@ function pageHead(titulo, subtitulo, acoes) {
     h('div', { class: 'actions' }, acoes));
 }
 
+// ================= PRIMEIRA ABERTURA =================
+/** Escolhe a pasta de backup e já liga a cópia automática. */
+async function escolherPastaBackup() {
+  let p; try { p = await window.api.escolherPastaBackup(); } catch (e) { return toast(msgErro(e)); }
+  if (!p) return;
+  const st = state.data.settings;
+  st.backupNuvem = { manter: 30, ...st.backupNuvem, pasta: p, ativo: true };
+  commit();
+}
+function viewInicio() {
+  const st = state.data.settings, pasta = st.backupNuvem?.pasta, drive = gd.status?.conectado, pronto = pasta || drive;
+  const existentes = h('div');
+  if (pasta) window.api.statusBackup(pasta).then(s => {
+    if (s?.arquivo && !state.data.imoveis.length) existentes.replaceChildren(h('div', { class: 'note' }, 'Esta pasta já tem cópias do app. Para trazer seus imóveis de volta, use "Restaurar uma cópia" abaixo.'));
+  }).catch(() => {});
+  const feito = (t) => h('p', { class: 'escolhido' }, '✓ ', t);
+  return h('div', { class: 'inicio-tela' },
+    h('h1', null, 'Boas-vindas ao Do Contrato à Chave'),
+    h('p', { class: 'subtitle' }, 'Seus dados ficam neste computador. Escolha onde guardar também uma cópia de segurança. Você pode usar uma das opções ou as duas, e mudar depois em Configurações.'),
+    h('div', { class: 'inicio-opcoes' },
+      h('div', { class: 'card' }, h('h2', null, 'Pasta do computador'),
+        h('p', { class: 'hint' }, 'O app copia os dados e os documentos a cada alteração. Prefira um pen drive ou outro disco: se este computador falhar, a cópia continua a salvo.'),
+        pasta ? feito(h('code', null, pasta)) : null, existentes,
+        h('button', { class: pasta ? 'btn' : 'btn primary', onclick: escolherPastaBackup }, pasta ? 'Trocar pasta…' : 'Escolher pasta…')),
+      h('div', { class: 'card' }, h('h2', null, 'Google Drive'),
+        h('p', { class: 'hint' }, 'O app salva na pasta do Drive que você escolher. É opcional: a ligação tem 7 passos e leva alguns minutos. Dá para fazer agora ou depois.'),
+        drive ? feito(`Pasta "${gd.status.pasta?.nome || ''}" conectada`) : null,
+        h('button', { class: 'btn', onclick: modalDrive }, drive ? 'Trocar pasta…' : 'Conectar pasta do Drive…'))),
+    h('div', { class: 'inicio-fim' },
+      h('button', { class: 'btn comecar' + (pronto ? ' primary' : ''), onclick: () => { delete st.pedirBackup; commit(); } }, pronto ? 'Começar a usar' : 'Pular por agora'),
+      h('button', { class: 'link', onclick: modalOrigemCopia }, 'Já usava o app? Restaurar uma cópia…')));
+}
+
 // ================= PAINEL =================
 function viewPainel() {
   const c = ctx();
@@ -619,7 +652,7 @@ function abaDocumentos(p) {
   };
   return [
     h('div', { class: 'card' }, h('h2', null, 'Documentos'),
-      h('p', { class: 'hint' }, 'Contrato, boletos, comprovantes e notas fiscais. O app guarda uma cópia no seu computador; o arquivo original não é alterado. Guarde aqui as notas de reforma: elas comprovam o custo para o Imposto de Renda.'),
+      h('p', { class: 'hint' }, 'Contrato, boletos, comprovantes e notas fiscais. O app guarda uma cópia com o mesmo nome, na pasta do imóvel; o arquivo original não é alterado. Guarde aqui as notas de reforma: elas comprovam o custo para o Imposto de Renda.'),
       h('div', { class: 'inline' }, cat, h('button', { class: 'btn primary', onclick: () => anexar(p, { categoria: cat.value }) }, '+ Anexar documento'))),
     lista.length ? h('div', { class: 'table-wrap' }, h('table', null,
       h('thead', null, h('tr', null, ['Documento', 'Categoria', 'Parcela', 'Anexado em'].map(t => h('th', null, t)), h('th', { class: 'num' }, 'Tamanho'), h('th'))),
@@ -1376,19 +1409,20 @@ function pintarSalvo() {
 }
 function modalFechar() {
   const fechar = () => { fecharJa = true; window.api.fechar(); };
-  const aviso = h('p', { class: 'small muted', role: 'status' });
-  const esperar = h('button', { class: 'btn primary', onclick: async () => {
-    esperar.disabled = true; aviso.replaceChildren(h('span', { class: 'spin' }), ' Salvando no Google Drive. O app fecha sozinho quando terminar.');
-    while (envioPendente()) { if (gd.enviando) await new Promise(ok => setTimeout(ok, 200)); else { sv.fase = ''; await enviarDrive(); } }
-    if (!$modal.open) return; // a pessoa voltou ao app
-    if (!gd.status.ultimoErro) return fechar();
-    aviso.textContent = `Não deu para salvar no Drive: ${gd.status.ultimoErro}. Pode fechar: seus dados estão neste computador e vão para o Drive quando você abrir o app de novo.`;
-    esperar.remove();
-  } }, 'Aguardar e fechar');
+  const aviso = h('p', { class: 'small muted', role: 'status' }, h('span', { class: 'spin' }), ' Salvando no Google Drive. O app fecha sozinho quando terminar.');
+  const esperar = h('button', { class: 'btn primary', onclick: () => { esperar.disabled = true; esperar.textContent = 'Aguardando…'; } }, 'Aguardar e fechar');
   abrirModal('O app ainda está salvando', h('div', null,
     h('p', null, 'Suas alterações já estão salvas neste computador, mas ainda não terminaram de ir para o Google Drive.'),
     h('p', null, 'Se fechar sem esperar, nada se perde: o que falta vai para o Drive na próxima vez que você abrir o app aqui.'), aviso),
   [h('button', { class: 'btn', onclick: fechar }, 'Fechar sem esperar'), esperar], 'Voltar ao app');
+  // já começa a enviar e fecha ao terminar, mesmo que a pessoa não aperte nada
+  (async () => {
+    while (envioPendente()) { if (gd.enviando) await new Promise(ok => setTimeout(ok, 200)); else { sv.fase = ''; await enviarDrive(); } }
+    if (!$modal.open || !aviso.isConnected) return; // a pessoa voltou ao app
+    if (!gd.status.ultimoErro) return fechar();
+    aviso.textContent = `Não deu para salvar no Drive: ${gd.status.ultimoErro}. Pode fechar: seus dados estão neste computador e vão para o Drive quando você abrir o app de novo.`;
+    esperar.remove();
+  })();
 }
 function modalDrive() {
   const s = gd.status, passo = (...t) => h('li', null, ...t), b = (t) => h('b', null, t);
@@ -1425,6 +1459,7 @@ function listaDeCopias(titulo, copias, baixar, coluna) {
     b.disabled = true; b.textContent = 'Restaurando…';
     try {
       const r = await baixar(c.id);
+      delete r.dados.settings.pedirBackup;
       r.dados.settings.backupNuvem = state.data.settings.backupNuvem; // a pasta de backup é de cada computador
       state.data = r.dados; $modal.close(); go('painel'); commit({ checarIndices: true });
       toast(r.naoAchados ? `Dados restaurados, mas ${r.naoAchados} documento(s) não foram encontrados` : 'Dados e documentos restaurados');
@@ -1460,15 +1495,15 @@ function cardDrive() {
   const s = gd.status;
   return h('div', { class: 'card' },
     h('h2', null, 'Google Drive'),
-    h('p', { class: 'hint' }, 'O app salva sozinho a cada alteração: alguns segundos depois, os dados e os documentos novos vão para a pasta que você escolher. Seus dados continuam também neste computador.'),
+    h('p', { class: 'hint' }, 'O app salva sozinho a cada alteração: alguns segundos depois, os dados e os documentos novos vão para a pasta que você escolher. Os documentos ficam com o nome original, numa pasta para cada imóvel. Seus dados continuam também neste computador.'),
     h('ul', { class: 'small muted passos' },
       h('li', null, h('b', null, 'Cópias por dia: '), 'as alterações do mesmo dia atualizam o mesmo arquivo. No dia seguinte o app começa outro, e o anterior fica guardado como estava. Assim você pode voltar a um dia anterior. Ficam os últimos 30 dias em que houve alteração.'),
       h('li', null, h('b', null, 'Registro: '), 'a pasta também tem uma planilha do Google com o resumo de cada imóvel e o histórico do que mudou. Ela é só para consulta: o que for escrito nela não volta para o app.')),
-    s?.conectado && (s.codigoAntigo || s.registroErro) ? h('div', { class: 'note' }, h('b', null, s.codigoAntigo ? 'Atualize o código para criar a planilha de registro. ' : 'A planilha de registro precisa de atenção. '), 'A cópia dos dados continua funcionando.',
+    s?.conectado && (s.codigoAntigo || s.registroErro) ? h('div', { class: 'note' }, h('b', null, s.codigoAntigo ? 'Atualize o código do Google para ter os documentos em pastas por imóvel, com o nome original, e a planilha de registro. ' : 'A planilha de registro precisa de atenção. '), 'A cópia dos dados continua funcionando.',
       h('ol', { class: 'passos' },
         h('li', null, h('button', { class: 'btn sm', onclick: () => window.api.drive.copiarCodigo().then(() => toast('Código copiado')).catch(e => toast(msgErro(e))) }, 'Copiar código novo')),
         h('li', null, 'Em ', h('b', null, 'script.google.com'), ', abra o projeto que você criou para o app, apague tudo, cole o código e salve (Ctrl+S).'),
-        h('li', null, 'No alto, escolha a função ', h('b', null, 'autorizar'), ' e clique em ', h('b', null, 'Executar'), '. Permita o acesso às planilhas.'),
+        h('li', null, 'No alto, escolha a função ', h('b', null, 'autorizar'), ' e clique em ', h('b', null, 'Executar'), '. Se o Google pedir, permita o acesso.'),
         h('li', null, 'Clique em ', h('b', null, 'Implantar → Gerenciar implantações'), ', no lápis, escolha ', h('b', null, 'Versão: Nova versão'), ' e clique em Implantar. O endereço continua o mesmo.'),
         h('li', null, 'Volte aqui e clique em ', h('b', null, 'Salvar no Drive agora'), '.'))) : null,
     s?.conectado ? h('p', { class: 'small' }, 'Pasta: ', h('b', null, s.pasta?.nome || '')) : null,
@@ -1577,16 +1612,16 @@ function viewConfig() {
   pintarStatus();
   const cardNuvem = h('div', { class: 'card' },
     h('h2', null, 'Backup em outra pasta do computador'),
-    h('p', { class: 'hint' }, 'Uma vez por dia o app copia os dados e os documentos para a pasta escolhida. Pode ser um pendrive, outro disco ou uma pasta de nuvem instalada no Windows.'),
+    h('p', { class: 'hint' }, 'A cada alteração o app copia os dados e os documentos para a pasta escolhida: um arquivo de dados por dia, e os documentos com o nome original, numa pasta para cada imóvel. Pode ser um pen drive, outro disco ou uma pasta de nuvem instalada no Windows.'),
     h('div', { class: 'inline', style: { alignItems: 'center', marginBottom: '10px' } },
       h('code', { class: 'small caminho' }, bn.pasta || 'Nenhuma pasta escolhida'),
-      h('button', { class: 'btn', onclick: async () => { const p = await window.api.escolherPastaBackup(); if (p) { bn.pasta = p; commit(); } } }, bn.pasta ? 'Trocar pasta…' : 'Escolher pasta…')),
+      h('button', { class: 'btn', onclick: escolherPastaBackup }, bn.pasta ? 'Trocar pasta…' : 'Escolher pasta…')),
     h('div', { class: 'form' },
-      h('label', { class: 'check field' }, h('input', { type: 'checkbox', checked: bn.ativo, disabled: !bn.pasta, onchange: (e) => { bn.ativo = e.target.checked; commit(); } }), 'Backup automático diário'),
-      field('Guardar os últimos (backups)', inNum(bn, 'manter', { step: 1, min: 1 }))),
+      h('label', { class: 'check field' }, h('input', { type: 'checkbox', checked: bn.ativo, disabled: !bn.pasta, onchange: (e) => { bn.ativo = e.target.checked; commit(); } }), 'Backup automático'),
+      field('Guardar os últimos (dias)', inNum(bn, 'manter', { step: 1, min: 1 }))),
     statusBn,
     h('div', { class: 'actions' }, h('button', { class: 'btn', disabled: !bn.pasta, onclick: async () => {
-      try { await window.api.backupAgora(state.data); toast('Backup feito'); pintarStatus(); } catch (e) { toast('Erro no backup: ' + e.message.replace(/^.*Error: /, '')); }
+      try { const r = await window.api.backupAgora(state.data); toast(r ? 'Backup feito' : 'Ainda não há dados para copiar'); pintarStatus(); } catch (e) { toast('Erro no backup: ' + e.message.replace(/^.*Error: /, '')); }
     } }, 'Fazer backup agora')),
     h('p', { class: 'small muted' }, 'Para trazer os dados de volta, use "Restaurar uma cópia" abaixo e escolha esta pasta. Os documentos voltam juntos.'));
   return [
@@ -1701,6 +1736,9 @@ async function atualizarIndices(opts = {}) {
 function render() {
   renderPendente = false;
   destruirGraficos();
+  const inicio = !!state.data.settings.pedirBackup;
+  document.body.classList.toggle('inicio', inicio);
+  if (inicio) return $main.replaceChildren(viewInicio());
   renderSidebar();
   const v = state.view.tipo;
   const conteudo = v === 'imovel' ? viewImovel() : v === 'indices' ? viewIndices() : v === 'calendario' ? viewCalendario() : v === 'config' ? viewConfig() : v === 'remessas' ? viewRemessas() : viewPainel();
@@ -1714,6 +1752,7 @@ function render() {
   window.api.tema(state.data.settings.tema || 'sistema');
   render();
   gd.status = await window.api.drive.status(); pintarSalvo();
+  if (state.data.settings.pedirBackup) render();
   await atualizarIndices();
   enviarDrive(); // manda o que ficou pendente quando o app foi fechado (se nada mudou, não envia)
   verificarNotificacao();

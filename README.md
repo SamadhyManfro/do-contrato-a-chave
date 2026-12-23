@@ -27,6 +27,9 @@ Na primeira vez, o Windows pode avisar "O Windows protegeu o computador", porque
 - `npm test`: testes do motor de cálculo
 - `npm run portatil`: gera as duas versões em `dist\`
 
+## Primeira abertura
+O app pergunta onde guardar a cópia de segurança: uma pasta do computador (de preferência outro disco ou pen drive), o Google Drive, ou os dois. Dá para pular e escolher depois em **Configurações**, ou trazer de volta uma cópia já existente.
+
 ## O que faz
 - **Imóveis**: contrato, valor total, construtora, UF.
 - **Parcelas**: entrada, mensais, balões, chaves, financiamento. Gera séries de uma vez (ex.: 36 mensais, 3 balões anuais). Registra o valor pago e compara com o previsto.
@@ -38,14 +41,14 @@ Na primeira vez, o Windows pode avisar "O Windows protegeu o computador", porque
 - **Análise**: lucro, ROI, TIR (XIRR), comparação com o mesmo dinheiro no CDI (bruto e líquido de IR), em euro e em bitcoin, avaliações de mercado, simulação e registro de venda.
 - **Imposto de Renda na venda**: estimativa com alíquotas progressivas, fator de redução por tempo e isenções (único imóvel até R$ 440 mil; reinvestimento em 180 dias).
 - **Calendário e alertas**: vencimentos do mês, notificação do Windows (com o app aberto) e exportação .ics para Google Agenda/Outlook.
-- **Documentos**: cópias de contratos, boletos e comprovantes, ligadas ao imóvel ou à parcela (pasta `anexos`).
+- **Documentos**: cópias de contratos, boletos e comprovantes, ligadas ao imóvel ou à parcela. Ficam com o nome original em `anexos\<nome do imóvel>`, e do mesmo jeito no backup e no Google Drive. Se o imóvel mudar de nome, a pasta acompanha.
 - **Índices**: buscados ao abrir o app (a cada 12 h) e editáveis manualmente.
   - Banco Central, API SGS: INCC-DI 192, INCC-M 7456, IPCA 433, IGP-M 189, CDI 4391, TR 7811, juros médios do crédito imobiliário 20774.
   - Euro: Banco Central, SGS 21619 (venda). Bitcoin: API pública do Mercado Bitcoin, em reais. Só para comparação: média do mês e, no mês atual, a última cotação.
   - CBIC (cub.org.br): PDF "Evolução dos custos dos projetos-padrão". Não cobre SP, RS, MS, AL, AP e TO, que precisam de entrada manual.
 
 ## Dados
-Na versão portátil, ficam ao lado do .exe. Pelo código, ficam em `%APPDATA%\Meus Imóveis\dados.json` (nome antigo do app, mantido para não perder dados). Nos dois casos há backup diário automático na pasta `backups` (guarda 30 dias). Em Configurações dá para ligar a cópia no **Google Drive**, o backup diário em **outra pasta do computador** e exportar/importar backups com os documentos.
+Na versão portátil, ficam ao lado do .exe. Pelo código, ficam em `%APPDATA%\Meus Imóveis\dados.json` (nome antigo do app, mantido para não perder dados). Nos dois casos há backup diário automático na pasta `backups` (guarda 30 dias). Em Configurações dá para ligar a cópia no **Google Drive**, a cópia em **outra pasta do computador** (atualizada a cada alteração, um arquivo por dia) e exportar/importar backups com os documentos.
 
 ### Cópia no Google Drive e privacidade
 Opcional. Em **Configurações → Google Drive**, a pessoa cola o link de uma pasta do Drive dela. O app gera um código com essa pasta e uma chave secreta, que ela cola no **Apps Script** da própria conta e publica como **App da Web** (executar como: Eu; acesso: Qualquer pessoa). Depois disso, o app salva a cada alteração, com alguns segundos de espera. As alterações do mesmo dia atualizam o mesmo arquivo, e no dia seguinte começa outro: ficam os últimos 30 dias em que houve alteração. O app também permite restaurar em outro computador. É uma cópia de segurança, não uma sincronização: alterações feitas em dois computadores não são juntadas.

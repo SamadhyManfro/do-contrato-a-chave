@@ -8,7 +8,7 @@ const criarRegistro = require('./registro');
 const { nomeNoDrive } = require('./copias');
 
 const URL_OK = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/;
-const CODIGO = 2; // versão do drive.gs; aumentar nos dois quando as pessoas precisarem colar o código novo
+const CODIGO = 3; // versão do drive.gs; aumentar nos dois quando as pessoas precisarem colar o código novo
 const LIMITE = 35 * 1024 * 1024; // o Apps Script recebe até 50 MB por pedido, e o documento cresce 1/3 no envio
 const hoje = () => new Date().toLocaleDateString('sv'); // AAAA-MM-DD no horário local
 const vazio = (d) => !d?.imoveis?.length && !d?.remessas?.length;
@@ -95,20 +95,27 @@ module.exports = function criarDrive({ arquivo, cofre, lista, aceitarLocal = fal
     const grandes = docs.filter(d => d.bytes > limite).map(d => d.nome), cabem = docs.filter(d => d.bytes <= limite);
     let enviados = new Set(c.enviados);
     const lotes = registro.preparar(dados);
-    if (!forcar && !lotes.length && c.hash === hash && cabem.every(d => enviados.has(d.chave))) return { ok: true, igual: true };
+    // a mesma organização do computador: pasta com o nome do imóvel e arquivo com o nome original
+    const lugares = cabem.filter(d => d.local).map(d => ({ chave: d.chave, pasta: d.local.split('/')[0], nome: d.local.split('/')[1] }));
+    const arrumado = createHash('sha256').update(JSON.stringify(lugares)).digest('hex'), pastas = (c.codigo || 1) >= 3;
+    if (!forcar && !lotes.length && c.hash === hash && (!pastas || c.arrumado === arrumado) && cabem.every(d => enviados.has(d.chave))) return { ok: true, igual: true };
     try {
       if (forcar || !c.enviados) enviados = new Set((await pedir(c, 'documentos')).documentos.map(d => d.chave)); // confere no Drive o que já está lá
       // documentos primeiro: a cópia dos dados nunca cita um documento que ainda não subiu
       for (const d of cabem) {
         if (enviados.has(d.chave)) continue;
-        await pedir(c, 'documento', { documento: d.chave, nome: nomeNoDrive(d.nome, path.basename(d.caminho)), b64: fs.readFileSync(d.caminho).toString('base64') });
+        const l = pastas && lugares.find(x => x.chave === d.chave);
+        await pedir(c, 'documento', { documento: d.chave, ...(l ? { pasta: l.pasta, nome: l.nome } : { nome: nomeNoDrive(d.nome, d.chave.split('/')[1]) }), b64: fs.readFileSync(d.caminho).toString('base64') });
         enviados.add(d.chave);
         anotar(c.sessao, { enviados: [...enviados] });
       }
       const r = await pedir(c, 'dados', { dia: hoje(), pc: c.pc, imoveis: dados.imoveis?.length || 0, texto, registro: { lotes, resumo, quando: criarRegistro.serial() } });
       if (r.registro) registro.confirmar(lotes);
+      if (r.codigo >= 3 && lugares.length && (forcar || c.arrumado !== arrumado)) {
+        for (let i = 0; i < 100 && (await pedir(c, 'arrumar', { documentos: lugares })).falta; i++);
+      }
       const registroErro = !r.registroErro ? null : /permiss/i.test(r.registroErro) ? 'falta autorizar o Google Planilhas' : r.registroErro;
-      anotar(c.sessao, { codigo: r.codigo || 1, registro: /^[\w-]{10,100}$/.test(r.registro?.id || '') ? r.registro.id : c.registro, registroErro, hash, enviados: [...enviados], grandes, ultimoEnvio: new Date().toISOString(), ultimoErro: null });
+      anotar(c.sessao, { codigo: r.codigo || 1, registro: /^[\w-]{10,100}$/.test(r.registro?.id || '') ? r.registro.id : c.registro, registroErro, hash, arrumado: r.codigo >= 3 ? arrumado : null, enviados: [...enviados], grandes, ultimoEnvio: new Date().toISOString(), ultimoErro: null });
       return { ok: true };
     } catch (e) {
       anotar(c.sessao, { ultimoErro: e.message, enviados: null }); // sem saber até onde foi, a próxima tentativa confere no Drive

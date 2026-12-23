@@ -6,6 +6,7 @@ const { randomUUID } = require('crypto');
 const { atualizarIndices, listarSinduscons } = require('./indices');
 const criarDrive = require('./drive');
 const criarCopias = require('./copias');
+const criarAnexos = require('./anexos');
 const { escolherPasta, temDados } = require('./pastas');
 const atualizador = require('./atualizador');
 
@@ -60,6 +61,7 @@ const LOCK_FILE = path.join(DATA_DIR, 'em-uso.json');
 const DATA_FILE = path.join(DATA_DIR, 'dados.json');
 const ANEXOS_DIR = path.join(DATA_DIR, 'anexos');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+const anexos = criarAnexos(ANEXOS_DIR);
 
 function dadosVazios() {
   return {
@@ -89,8 +91,10 @@ const lerMtime = () => { try { return fs.statSync(DATA_FILE).mtimeMs; } catch { 
 
 function carregar() {
   try {
-    if (!fs.existsSync(DATA_FILE)) return dadosVazios();
+    if (!fs.existsSync(DATA_FILE)) { const d = dadosVazios(); d.settings.pedirBackup = true; return d; } // primeira vez: a tela pergunta onde guardar as cópias
     const d = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    anexos.semear(d);
+    if (anexos.organizar(d)) gravarDados(d); // documentos de versões anteriores passam a ter nome e pasta legíveis
     mtimeConhecido = lerMtime();
     return comPadroes(d);
   } catch (e) {
@@ -99,6 +103,10 @@ function carregar() {
   }
 }
 
+function gravarDados(dados) {
+  fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(dados, null, 2), 'utf8');
+  fs.renameSync(DATA_FILE + '.tmp', DATA_FILE);
+}
 let ultimoBackupDia = null;
 function salvar(dados, win = null) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -112,9 +120,8 @@ function salvar(dados, win = null) {
     });
     if (escolha === 0) return { recarregar: true };
   }
-  const tmp = DATA_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(dados, null, 2), 'utf8');
-  fs.renameSync(tmp, DATA_FILE);
+  anexos.organizar(dados);
+  gravarDados(dados);
   mtimeConhecido = lerMtime();
   // um backup por dia, guarda os últimos 30
   const dia = new Date().toISOString().slice(0, 10);
@@ -126,11 +133,11 @@ function salvar(dados, win = null) {
     const arquivos = fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith('dados-')).sort();
     for (const f of arquivos.slice(0, Math.max(0, arquivos.length - 30))) fs.unlinkSync(path.join(BACKUP_DIR, f));
   }
-  // backup diário na pasta de nuvem escolhida (se falhar, o salvamento local continua valendo)
+  // cópia na pasta de backup escolhida (se falhar, o salvamento local continua valendo)
   const nuvem = dados.settings?.backupNuvem;
   let backupErro = null;
   if (nuvem?.ativo && nuvem.pasta) {
-    try { backupNuvem(dados, nuvem, false); } catch (e) { backupErro = e.message; }
+    try { backupNuvem(dados, nuvem); } catch (e) { backupErro = e.message; }
   }
   return { ok: true, backupErro };
 }
@@ -139,15 +146,26 @@ function salvar(dados, win = null) {
 const PREFIXO_BACKUP = 'do-contrato-a-chave-';
 const PREFIXOS_LIDOS = [PREFIXO_BACKUP, 'meus-imoveis-']; // backups feitos antes da troca de nome
 const ehBackup = (n) => n.endsWith('.json') && PREFIXOS_LIDOS.some(p => n.startsWith(p));
-function backupNuvem(dados, { pasta, manter = 30 }, forcar) {
+const semDados = (d) => !d?.imoveis?.length && !d?.remessas?.length;
+const lerJson = (arq) => { try { return JSON.parse(fs.readFileSync(arq, 'utf8')); } catch { return null; } };
+const backupsDeHoje = new Map(); // arquivo → último texto gravado nesta sessão
+/** Atualiza a cópia de hoje. A de cada dia anterior fica guardada como estava. */
+function backupNuvem(dados, { pasta, manter = 30 }) {
   if (!fs.existsSync(pasta)) throw new Error(`Pasta não encontrada: ${pasta}. O Google Drive está aberto?`);
   const alvo = path.join(pasta, `${PREFIXO_BACKUP}${new Date().toISOString().slice(0, 10)}.json`);
-  if (!forcar && fs.existsSync(alvo)) return null; // já tem o de hoje
+  if (semDados(dados)) return null; // app novo: não troca uma cópia boa por uma vazia
+  const texto = JSON.stringify(dados, null, 2);
+  if (backupsDeHoje.get(alvo) !== texto && fs.existsSync(alvo)) {
+    // se a cópia de hoje tem um imóvel que não está mais aqui (excluído, ou de outro computador), ela fica guardada à parte
+    const ids = new Set(dados.imoveis.map(p => p.id));
+    if (lerJson(alvo)?.imoveis?.some(p => !ids.has(p.id))) fs.copyFileSync(alvo, alvo.replace(/\.json$/, `-anterior-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.json`));
+  }
+  anexos.copiarPara(path.join(pasta, 'anexos'), dados, () => { const n = fs.readdirSync(pasta).filter(ehBackup).sort().at(-1); return n && lerJson(path.join(pasta, n)); });
+  if (backupsDeHoje.get(alvo) === texto && fs.existsSync(alvo)) return alvo;
   const tmp = alvo + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(dados, null, 2), 'utf8');
+  fs.writeFileSync(tmp, texto, 'utf8');
   fs.renameSync(tmp, alvo);
-  // documentos: cópia incremental (os nomes são únicos e nunca mudam)
-  if (fs.existsSync(ANEXOS_DIR)) fs.cpSync(ANEXOS_DIR, path.join(pasta, 'anexos'), { recursive: true, force: false, errorOnExist: false });
+  backupsDeHoje.set(alvo, texto);
   const antigos = fs.readdirSync(pasta).filter(n => n.startsWith(PREFIXO_BACKUP) && n.endsWith('.json')).sort();
   for (const n of antigos.slice(0, Math.max(0, antigos.length - Math.max(1, Number(manter) || 30)))) fs.unlinkSync(path.join(pasta, n));
   return alvo;
@@ -252,6 +270,15 @@ function rodarSmoke(win) {
   win.webContents.once('did-finish-load', async () => {
     try {
       await shot('01-vazio');
+      if (await js(`document.body.classList.contains('inicio')`)) {
+        const achar = (t) => js(`[...document.querySelectorAll('button')].find(b => b.textContent.startsWith(${JSON.stringify(t)})).click()`);
+        const antes = await js(`document.querySelector('.comecar').textContent`);
+        await achar('Conectar pasta do Drive'); await shot('00b-inicio-drive'); await js(`document.querySelector('dialog').close()`);
+        await achar('Escolher pasta'); await wait(500); await shot('00c-inicio-pasta');
+        log.push('INICIO: botão antes=' + antes + ' | depois=' + await js(`document.querySelector('.comecar').textContent`) + ' | menu escondido=' + await js(`getComputedStyle(document.getElementById('sidebar')).display === 'none'`));
+        await js(`document.querySelector('.comecar').click()`); await wait(500);
+        log.push('INICIO: saiu=' + !(await js(`document.body.classList.contains('inicio')`)));
+      }
       await js(`[...document.querySelectorAll('button')].find(b => b.textContent === 'Configurações').click()`);
       await wait(300);
       await js(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('imóvel de exemplo')).click()`);
@@ -340,7 +367,7 @@ function rodarSmoke(win) {
       await clicar('Abrir no GitHub', 'dialog button'); await wait(300);
       log.push('COMENTARIO: ' + (fs.existsSync(path.join(SMOKE_DIR, 'comentario.txt')) ? decodeURIComponent(fs.readFileSync(path.join(SMOKE_DIR, 'comentario.txt'), 'utf8')).replace(/\n/g, ' / ') : 'não abriu'));
       await clicar('Configurações'); await wait(200);
-      await clicar('Escolher pasta'); await wait(300);
+      await js(`[...document.querySelectorAll('button')].find(b => /^(Escolher|Trocar) pasta…$/.test(b.textContent) && b.closest('.card').textContent.includes('Backup')).click()`); await wait(300);
       await js(`(() => { const c = [...document.querySelectorAll('label.check')].find(l => l.textContent.includes('Backup automático')).querySelector('input'); c.checked = true; c.dispatchEvent(new Event('change')); })()`); await wait(300);
       await clicar('Fazer backup agora'); await wait(800);
       const nuvem = path.join(SMOKE_DIR, 'nuvem');
@@ -399,7 +426,8 @@ function rodarSmoke(win) {
         await clicar('Painel'); await wait(200); await shot('37-inicio-vazio');
         await clicar('Restaurar uma cópia'); await wait(300); await shot('38-restaurar-origem');
         await clicar('Escolher pasta', 'dialog button'); await wait(800); await shot('39-restaurar-pasta');
-        await clicar('Restaurar', 'dialog .copias button'); await wait(1500);
+        log.push('COPIA lista: ' + await js(`[...document.querySelectorAll('dialog .copias tbody tr')].map(t => t.children[1].textContent + ' ' + t.children[2].textContent).join(' | ')`));
+        await js(`[...document.querySelectorAll('dialog .copias tbody tr')].find(t => t.children[1].textContent !== '0').querySelector('button').click()`); await wait(1500);
         log.push(`COPIA DRIVE/PASTA restaurada: ${await js(`document.getElementById('toast').textContent`)} | itens na lateral ${await js(`document.querySelectorAll('#sidebar .nav-item .sub').length`)} | anexos no disco=${fs.readdirSync(ANEXOS_DIR, { recursive: true }).length}`);
         const cru = fs.readFileSync(path.join(PASTA_LOCAL, 'drive.dat'), 'utf8');
         log.push('DRIVE conexão cifrada: ' + !Buffer.from(cru, 'base64').toString('latin1').includes('chave'));
@@ -434,7 +462,12 @@ function rodarSmoke(win) {
         const t0 = Date.now();
         win.once('closed', () => fs.appendFileSync(path.join(SMOKE_DIR, 'console.log'), `\nFECHAR DRIVE: fechou depois de ${Date.now() - t0} ms`));
         setTimeout(() => app.exit(1), 20000).unref();
-        js(`[...document.querySelectorAll('dialog button')].find(b => b.textContent === ${JSON.stringify(process.env.SMOKE_FECHAR || 'Aguardar e fechar')}).click()`).catch(() => {});
+        // ninguém aperta nada: fecha sozinho quando termina; se o envio falhar, o aviso fica na tela
+        setTimeout(async () => {
+          if (win.isDestroyed()) return;
+          fs.appendFileSync(path.join(SMOKE_DIR, 'console.log'), '\nFECHAR DRIVE com falha: continua aberto | ' + await js(`document.querySelector('dialog').textContent`));
+          js(`[...document.querySelectorAll('dialog button')].find(b => b.textContent === 'Fechar sem esperar').click()`).catch(() => {});
+        }, 7000).unref();
         return;
       }
     } catch (e) { log.push('SMOKE ERROR ' + e.stack); }
@@ -554,9 +587,6 @@ ipcMain.handle('comentario:abrir', async (_e, url) => {
   await shell.openExternal(url);
 });
 // ---------- restaurar uma cópia ----------
-const documentosDe = (dados) => (dados.imoveis || []).flatMap(p => (p.anexos || []).flatMap(a => {
-  try { return [{ chave: `${p.id}/${a.arquivo}`, caminho: caminhoAnexo(String(p.id), String(a.arquivo)), nome: String(a.nome || a.arquivo) }]; } catch { return []; }
-}));
 /** O que estava aqui fica guardado em "backups" antes da troca. */
 function trocarDados(r) {
   if (fs.existsSync(DATA_FILE)) {
@@ -564,10 +594,11 @@ function trocarDados(r) {
     fs.copyFileSync(DATA_FILE, path.join(BACKUP_DIR, `antes-de-restaurar-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`));
   }
   const dados = comPadroes(r.dados);
+  anexos.organizar(dados);
   drive.avisarTroca('Dados restaurados de uma cópia', dados);
   return { ...r, dados };
 }
-const copias = criarCopias({ lista: documentosDe });
+const copias = criarCopias({ lista: anexos.lista });
 ipcMain.handle('copias:escolherPasta', async (e) => {
   const { canceled, filePaths } = SMOKE_DIR ? { filePaths: [path.join(SMOKE_DIR, 'nuvem')] } : await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
     title: 'Pasta onde está a cópia', buttonLabel: 'Procurar cópias aqui', properties: ['openDirectory'],
@@ -584,7 +615,7 @@ const drive = criarDrive({
     cifrar: (t) => { if (!safeStorage.isEncryptionAvailable()) throw new Error('O Windows não liberou o cofre para guardar a conexão'); return safeStorage.encryptString(t).toString('base64'); },
     decifrar: (t) => safeStorage.decryptString(Buffer.from(t, 'base64')),
   },
-  lista: documentosDe,
+  lista: anexos.lista,
 });
 ipcMain.handle('drive:status', () => drive.status());
 ipcMain.handle('drive:copiarCodigo', (_e, link) => {
@@ -594,7 +625,7 @@ ipcMain.handle('drive:copiarCodigo', (_e, link) => {
 ipcMain.handle('drive:abrirAppsScript', async () => { if (!SMOKE_DIR) await shell.openExternal('https://script.google.com/home/projects/create'); });
 ipcMain.handle('drive:conectar', (_e, url) => drive.conectar(url));
 ipcMain.handle('drive:desconectar', () => drive.desconectar());
-ipcMain.handle('drive:enviar', (_e, dados, forcar, resumo) => drive.enviar(dados, !!forcar, resumo));
+ipcMain.handle('drive:enviar', (_e, dados, forcar, resumo) => { anexos.organizar(dados); return drive.enviar(dados, !!forcar, resumo); });
 ipcMain.handle('drive:abrirRegistro', async () => { const { registro } = drive.status(); if (registro && !SMOKE_DIR) await shell.openExternal(registro); });
 // a tela pergunta antes de fechar com um envio em andamento e chama isto depois da escolha
 ipcMain.handle('app:fechar', (e) => BrowserWindow.fromWebContents(e.sender)?.close());
@@ -605,11 +636,13 @@ ipcMain.handle('drive:abrir', async () => { const { pasta } = drive.status(); if
 ipcMain.handle('backup:escolherPasta', async (e) => {
   if (SMOKE_DIR) { const p = path.join(SMOKE_DIR, 'nuvem'); fs.mkdirSync(p, { recursive: true }); return p; }
   const { canceled, filePaths } = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
-    title: 'Pasta do backup na nuvem (ex.: dentro do Google Drive)', properties: ['openDirectory', 'createDirectory'],
+    title: 'Pasta para guardar o backup', properties: ['openDirectory', 'createDirectory'],
   });
-  return canceled ? null : filePaths[0];
+  if (canceled || !filePaths[0]) return null;
+  if (!path.relative(DATA_DIR, filePaths[0]).startsWith('..') && !path.isAbsolute(path.relative(DATA_DIR, filePaths[0]))) throw new Error('Esta pasta já é a dos dados do app. Escolha outra, de preferência em outro disco');
+  return filePaths[0];
 });
-ipcMain.handle('backup:agora', (_e, dados) => backupNuvem(dados, dados.settings.backupNuvem, true));
+ipcMain.handle('backup:agora', (_e, dados) => { anexos.organizar(dados); return backupNuvem(dados, dados.settings.backupNuvem); });
 ipcMain.handle('backup:status', (_e, pasta) => statusBackupNuvem(pasta));
 ipcMain.handle('dados:caminho', () => DATA_FILE);
 ipcMain.handle('dados:abrirPasta', () => shell.openPath(DATA_DIR));
@@ -622,9 +655,10 @@ ipcMain.handle('dados:exportar', async (e, dados) => {
   });
   if (canceled || !filePath) return false;
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  anexos.organizar(dados);
   fs.writeFileSync(filePath, JSON.stringify(dados, null, 2), 'utf8');
   // os documentos anexados vão numa pasta ao lado do arquivo
-  if (fs.existsSync(ANEXOS_DIR)) fs.cpSync(ANEXOS_DIR, pastaAnexosDoBackup(filePath), { recursive: true });
+  anexos.copiarPara(pastaAnexosDoBackup(filePath), dados);
   return filePath;
 });
 
@@ -647,9 +681,10 @@ ipcMain.handle('dados:importar', async (e) => {
   const d = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
   if (!Array.isArray(d.imoveis)) throw new Error('Arquivo não parece um backup deste app');
   // backup exportado: pasta "<arquivo>-anexos"; backup da nuvem: pasta "anexos" ao lado
-  const anexos = [pastaAnexosDoBackup(filePaths[0]), path.join(path.dirname(filePaths[0]), 'anexos')].find(p => fs.existsSync(p));
-  if (anexos) fs.cpSync(anexos, ANEXOS_DIR, { recursive: true, force: false, errorOnExist: false });
+  const origem = [pastaAnexosDoBackup(filePaths[0]), path.join(path.dirname(filePaths[0]), 'anexos')].find(p => fs.existsSync(p));
+  if (origem) copias.trazer(d, copias.listarArquivos(origem));
   const dados = comPadroes(d);
+  anexos.organizar(dados);
   drive.avisarTroca('Backup importado', dados);
   return dados;
 });
@@ -665,27 +700,20 @@ ipcMain.handle('agenda:exportar', async (e, ics) => {
 });
 
 // ---------- anexos ----------
-// Só documentos e imagens: o app nunca copia nem abre executáveis.
-const EXT_ANEXOS = ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'heic', 'doc', 'docx', 'xls', 'xlsx', 'odt', 'ods', 'csv', 'txt', 'xml'];
 function pastaAnexosDoBackup(arquivo) { return arquivo.replace(/\.json$/i, '') + '-anexos'; }
-function caminhoAnexo(imovelId, arquivo) {
-  if (!/^[a-z0-9]+$/i.test(imovelId) || !/^[a-f0-9-]+\.[a-z0-9]+$/i.test(arquivo)) throw new Error('Tipo de arquivo não permitido');
-  if (!EXT_ANEXOS.includes(path.extname(arquivo).slice(1).toLowerCase())) throw new Error('Tipo de arquivo não permitido');
-  return path.join(ANEXOS_DIR, imovelId, arquivo);
-}
 ipcMain.handle('anexos:adicionar', async (e, imovelId) => {
   let arquivos;
   if (SMOKE_DIR) arquivos = [path.join(SMOKE_DIR, 'boleto.pdf')];
   else {
     const res = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
-      title: 'Anexar documentos', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Documentos e imagens', extensions: EXT_ANEXOS }],
+      title: 'Anexar documentos', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Documentos e imagens', extensions: criarAnexos.EXTENSOES }],
     });
     if (res.canceled) return [];
     arquivos = res.filePaths;
   }
   const lista = arquivos.map(origem => {
     const arquivo = randomUUID() + path.extname(origem).toLowerCase();
-    return { origem, arquivo, destino: caminhoAnexo(imovelId, arquivo) }; // valida todos antes de copiar
+    return { origem, arquivo, destino: anexos.porCodigo(imovelId, arquivo) }; // valida todos antes de copiar
   });
   return lista.map(({ origem, arquivo, destino }) => {
     fs.mkdirSync(path.dirname(destino), { recursive: true });
@@ -694,15 +722,16 @@ ipcMain.handle('anexos:adicionar', async (e, imovelId) => {
   });
 });
 ipcMain.handle('anexos:abrir', async (_e, imovelId, arquivo) => {
-  const alvo = caminhoAnexo(imovelId, arquivo);
+  const alvo = anexos.caminho(imovelId, arquivo);
   if (!fs.existsSync(alvo)) throw new Error('Arquivo não encontrado neste computador');
   if (SMOKE_DIR) return; // no teste não abre o leitor de PDF
   const erro = await shell.openPath(alvo);
   if (erro) throw new Error(erro);
 });
 ipcMain.handle('anexos:remover', async (_e, imovelId, arquivo) => {
-  const alvo = caminhoAnexo(imovelId, arquivo);
+  const alvo = anexos.caminho(imovelId, arquivo);
   if (fs.existsSync(alvo)) await shell.trashItem(alvo); // vai para a Lixeira do Windows
+  anexos.esquecer(imovelId, arquivo);
 });
 
 // ---------- notificações e início com o Windows ----------

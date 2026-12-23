@@ -2,6 +2,7 @@
 // Só lê a pasta escolhida; nada nela é alterado.
 const fs = require('fs');
 const path = require('path');
+const { hashDe } = require('./anexos');
 
 const MAX_PASTAS = 1000, MAX_JSON = 400, MAX_NIVEL = 4;
 
@@ -53,27 +54,43 @@ module.exports = function criarCopias({ lista }) {
     return achadas.map(({ caminho, ...c }, id) => ({ id, ...c }));
   }
 
-  /** Traz os documentos que faltam e devolve os dados. Quem chama decide quando gravar. */
-  function restaurar(id) {
-    const c = achadas[id], dados = c && lerCopia(c.caminho);
-    if (!dados) throw new Error('Não foi possível ler esta cópia. Escolha a pasta de novo');
+  /** Copia para este computador os documentos que faltam, procurando-os entre os arquivos dados. */
+  function trazer(dados, arquivos, lerOutras = () => []) {
     const faltam = lista(dados).filter(d => !fs.existsSync(d.caminho));
-    const porNome = new Map(), porCodigo = new Map();
+    if (!faltam.length) return { documentos: 0, naoAchados: 0 };
+    const porNome = new Map(), porCodigo = new Map(), porTamanho = new Map(), hashes = new Map(), conhecidos = new Map();
     for (const a of arquivos) {
       const nome = path.basename(a).toLowerCase(), cod = nome.match(/\[([a-f0-9-]{6,13})\][^[\]]*(\.[a-z0-9]+)$/);
       porNome.set(nome, a); if (cod) porCodigo.set(cod[1] + cod[2], a);
+      let t; try { t = fs.statSync(a).size; } catch { continue; }
+      porTamanho.set(t, [...(porTamanho.get(t) || []), a]);
     }
+    // uma cópia mais nova pode saber o conteúdo e o lugar de um documento que a cópia antiga só conhece pelo código
+    for (const o of [dados, ...lerOutras()]) for (const p of o.imoveis || []) for (const a of p.anexos || []) if (a.hash && !conhecidos.has(a.arquivo)) conhecidos.set(a.arquivo, a);
+    const hash = (a) => { if (!hashes.has(a)) { let v = ''; try { v = hashDe(a); } catch { /* sem acesso */ } hashes.set(a, v); } return hashes.get(a); };
+    const simples = (n) => path.basename(n, path.extname(n)).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/ \d+ $/, '').trim() + path.extname(n).toLowerCase();
     let naoAchados = 0;
     for (const d of faltam) {
-      const nome = path.basename(d.caminho).toLowerCase(), ext = path.extname(nome);
-      const origem = porNome.get(nome) || porCodigo.get(path.basename(nome, ext).slice(0, 13) + ext);
+      const nome = path.basename(d.caminho).toLowerCase(), ext = path.extname(nome), c = { ...conhecidos.get(path.basename(d.caminho)) }, fim = (d.local || c.local || '').toLowerCase();
+      const mesmoTamanho = porTamanho.get(c.tamanho ?? d.tamanho) || [];
+      const origem = porNome.get(nome) || porCodigo.get(path.basename(nome, ext).slice(0, 13) + ext)
+        || (c.hash && mesmoTamanho.find(a => hash(a) === c.hash))
+        || (fim && arquivos.find(a => a.replace(/\\/g, '/').toLowerCase().endsWith('/' + fim)))
+        || (d.nome && mesmoTamanho.find(a => simples(a) === simples(d.nome)));
       if (!origem || !fs.existsSync(origem)) { naoAchados++; continue; }
       fs.mkdirSync(path.dirname(d.caminho), { recursive: true });
       fs.copyFileSync(origem, d.caminho + '.tmp');
       fs.renameSync(d.caminho + '.tmp', d.caminho);
     }
-    return { dados, documentos: faltam.length - naoAchados, naoAchados };
+    return { documentos: faltam.length - naoAchados, naoAchados };
   }
-  return { procurar, restaurar };
+
+  /** Traz os documentos que faltam e devolve os dados. Quem chama decide quando gravar. */
+  function restaurar(id) {
+    const c = achadas[id], dados = c && lerCopia(c.caminho);
+    if (!dados) throw new Error('Não foi possível ler esta cópia. Escolha a pasta de novo');
+    return { dados, ...trazer(dados, arquivos, () => achadas.map(x => lerCopia(x.caminho)).filter(Boolean)) };
+  }
+  return { procurar, restaurar, trazer, listarArquivos };
 };
 module.exports.nomeNoDrive = nomeNoDrive;
