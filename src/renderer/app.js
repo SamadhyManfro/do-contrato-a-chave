@@ -990,6 +990,33 @@ function abaCustos(p) {
 }
 
 // ---------- análise ----------
+/** Resultado em euros: só aparece para quem registra remessas. */
+function cardEuro(p, a, futura) {
+  const todas = state.data.remessas || [];
+  if (!todas.length || !a.investido) return null;
+  const e = a.emEuro, soltas = todas.filter(r => !r.imovelId).length, minhas = todas.filter(r => r.imovelId === p.id).length;
+  const cor = (n) => n >= 0 ? 'pos' : 'neg';
+  const linha = (rotulo, valor, classe = '') => [h('span', { class: classe.includes('total') ? 'total' : '' }, rotulo), h('span', { class: classe }, valor)];
+  return h('div', { class: 'card resultado-euro' },
+    h('h2', null, 'Resultado em euros'),
+    h('p', { class: 'hint' }, 'O mesmo resultado de cima, convertido para euro. Não muda o lucro em reais nem o IR.'),
+    !e ? h('p', { class: 'muted' }, 'Falta a cotação do euro para algum mês. Atualize os índices.') : [
+      h('div', { class: 'tiles' },
+        tile('Investido', eur(e.investido), `${brl0(a.investido)} a ${cotacao(e.cotacaoMedia)} em média`),
+        tile(a.vendido ? 'Recebido líquido' : 'Receberia líquido', eur(e.recebido), `${brl0(a.recebidoLiquido)} a ${cotacao(e.cotacaoFim)}`),
+        tile(a.vendido ? 'Lucro em euros' : 'Lucro estimado em euros', eur(e.lucro), `${pct(e.roi, 1)} sobre o investido · em reais: ${pct(a.roi, 1)}`, e.lucro >= 0 ? 'good' : 'bad'),
+        tile('Rentabilidade em euros (TIR)', e.tir != null ? `${pct(e.tir, 1)} a.a.` : '—', a.tir != null ? `Em reais: ${pct(a.tir, 1)} a.a.` : '')),
+      h('div', { class: 'kv', style: { maxWidth: '560px' } },
+        linha('Ganho com o imóvel', eur(e.doImovel), cor(e.doImovel)),
+        linha('Ganho ou perda com o câmbio', eur(e.doCambio), cor(e.doCambio)),
+        linha('= Lucro em euros', eur(e.lucro), 'total ' + cor(e.lucro))),
+      h('p', { class: 'small muted', style: { marginTop: '12px' } },
+        `${pct(e.pctCoberto, 0)} do investido (${brl0(e.coberto)}) usa a cotação das suas remessas${minhas ? '' : ', porque nenhuma está ligada a este imóvel'}. O restante usa a cotação média do mês de cada pagamento (Banco Central). `
+        + (futura ? 'Como a venda é futura, o valor recebido usa a última cotação: ela pode mudar até lá.' : 'O valor recebido usa a cotação do mês da venda; no mês atual, a última disponível.'))],
+    soltas ? h('div', { class: 'note', style: { marginTop: '12px' } }, `${soltas} remessa(s) sem imóvel escolhido não entram nesta conta. `,
+      h('button', { class: 'btn sm', onclick: () => go('remessas') }, 'Escolher o imóvel')) : null);
+}
+
 function abaAnalise(p) {
   const c = ctx();
   p.simulacao = p.simulacao || {};
@@ -997,7 +1024,7 @@ function abaAnalise(p) {
   const corrSim = p.simulacao.corretagemPct === '' || p.simulacao.corretagemPct == null ? st.corretagemPct : p.simulacao.corretagemPct;
   const a = E.analisar(p, c, {
     corretagemPct: corrSim, valorMercado: p.simulacao.valor || null, dataSimulacao: p.simulacao.data || null,
-    isencao: p.simulacao.isencao, valorReinvestido: p.simulacao.valorReinvestido,
+    isencao: p.simulacao.isencao, valorReinvestido: p.simulacao.valorReinvestido, remessas: state.data.remessas,
   });
   const futura = !a.vendido && a.fim > c.hojeData;
   const ganhouCdi = a.vsCdi >= 0;
@@ -1068,6 +1095,7 @@ function abaAnalise(p) {
             field('Vender por (R$)', inMoney(p.simulacao, 'valor', { allowEmpty: true, placeholder: 'usar avaliação' })),
             field('Corretagem (%)', inNum(p.simulacao, 'corretagemPct', { step: 0.5, min: 0, placeholder: `${st.corretagemPct} (padrão)` })),
             camposIsencao(p.simulacao, true))) : null)),
+    cardEuro(p, a, futura),
     cardComparar,
     cardIR(a),
     h('div', { class: 'grid grid-2' },
@@ -1416,7 +1444,7 @@ function viewRemessas() {
           h('button', { class: 'btn sm ghost danger', title: 'Excluir', onclick: () => confirmar('Excluir esta remessa?', () => { d.remessas = d.remessas.filter(x => x.id !== r.id); commit(); }) }, '✕')))) :
         h('tr', null, h('td', { colspan: 9, class: 'muted' }, 'Nenhuma remessa cadastrada.'))),
       s.lista.length ? h('tfoot', null, h('tr', { class: 'row-sum' }, h('td', null, 'Total'), h('td', { class: 'num' }, eur(s.eur)), h('td', { class: 'num' }, brl(s.brl)), h('td', { class: 'num' }, cotacao(s.cotacao)), h('td', { colspan: 5 }))) : null)),
-    h('p', { class: 'small muted' }, 'As remessas são só um registro: não mudam as parcelas pagas nem o lucro dos imóveis.')),
+    h('p', { class: 'small muted' }, 'Escolha o imóvel em cada remessa para ela entrar no "Resultado em euros", na aba Análise e venda. As parcelas pagas e o lucro em reais não mudam.')),
   ];
 }
 

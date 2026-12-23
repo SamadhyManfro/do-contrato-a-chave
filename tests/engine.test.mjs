@@ -245,6 +245,25 @@ test('comparação com euro e bitcoin: compra no mês do pagamento e avalia no f
   assert.ok(Math.abs(E.analisar(p, E.criarContexto(data, { hojeData: '2027-04-15' })).euro - 2700) < 1e-6);
 });
 
+test('resultado em euros: remessas do imóvel primeiro, cotação do mês no restante', () => {
+  const pagar = (id, mes, valor) => ({ id, tipo: 'mensal', vencimento: mes, valorBase: valor, pago: { data: `${mes}-10`, valor } });
+  const p = { ...E.novoImovel(), id: 'x', indiceObra: 'NENHUM', indicePosChaves: 'NENHUM', valorTotal: 3000,
+    parcelas: [pagar('a', '2026-01', 1000), pagar('b', '2026-03', 1000)], venda: { data: '2026-04-10', valor: 3000, saldoQuitado: 0, ir: 0 } };
+  const data = { settings: {}, imoveis: [p], indices: { EUR: { tipo: 'preco', valores: { '2026-01': 5, '2026-02': 5, '2026-03': 4, '2026-04': 6 } } } };
+  const ver = (remessas) => E.analisar(p, E.criarContexto(data, { hojeData: '2026-04-15' }), { remessas });
+  const sem = ver([]).emEuro;
+  near(sem.investido, 200 + 250); near(sem.recebido, 500); near(sem.lucro, 50); near(sem.pctCoberto, 0);
+  near(sem.doImovel + sem.doCambio, sem.lucro); near(sem.doImovel, 1000 / (2000 / 450));
+  const rem = [{ imovelId: 'x', data: '2026-01-20', eur: 300, brl: 1200 }, // cobre a 1ª (250 €) e sobra R$ 200 (50 €) para a 2ª
+    { imovelId: 'outro', data: '2026-01-02', eur: 1, brl: 1000 }, { imovelId: 'x', data: '2026-04-02', eur: 1, brl: 1000 }]; // outro imóvel e remessa posterior: fora
+  const com = ver(rem);
+  near(com.emEuro.investido, 250 + 50 + 800 / 4); near(com.emEuro.coberto, 1200); near(com.emEuro.lucro, 0);
+  near(com.lucro, ver([]).lucro); // em reais nada muda
+  assert.equal(rem[0].brl, 1200); // não altera os dados
+  data.indices.EUR.valores = { '2026-02': 5, '2026-04': 6 };
+  assert.equal(ver([]).emEuro, null); // sem cotação no primeiro mês
+});
+
 test('valores em reais digitados de vários jeitos', () => {
   for (const [txt, v] of [['27.248,78', 27248.78], ['27248,78', 27248.78], ['27248.78', 27248.78], ['27,248.78', 27248.78], ['27.248', 27248],
     ['1.089.950,68', 1089950.68], ['1,089,950.68', 1089950.68], ['1.089.950', 1089950], ['R$ 3.159,27', 3159.27], ['3159', 3159], ['12,5', 12.5], ['12.5', 12.5], ['', 0], ['abc', 0], [5, 5]])

@@ -261,7 +261,7 @@ function rodarSmoke(win) {
       const set = (rotulo, v) => js(`(() => { const c = [...document.querySelectorAll('.field')].find(x => x.querySelector('label')?.textContent === ${JSON.stringify(rotulo)}).querySelector('input,select'); c.value = ${JSON.stringify(v)}; c.dispatchEvent(new Event('change')); })()`);
       await clicar('Calendário'); await shot('10-calendario');
       await clicar('Remessas em euro'); await wait(200);
-      await js(`(() => { const i = document.querySelectorAll('.card .inline input'); i[0].value = '2026-01-15'; i[1].value = '1.000'; i[2].value = '6150,5'; for (const x of [i[1], i[2]]) { x.dispatchEvent(new Event('input')); x.dispatchEvent(new Event('change')); } })()`);
+      await js(`(() => { const i = document.querySelectorAll('.card .inline input'); i[0].value = '2026-01-15'; i[1].value = '1.000'; i[2].value = '6150,5'; const s = document.querySelector('.card .inline select'); s.value = s.options[1].value; for (const x of [i[1], i[2]]) { x.dispatchEvent(new Event('input')); x.dispatchEvent(new Event('change')); } })()`);
       const cot = await js(`document.querySelector('.cotacao-remessa').textContent`);
       await clicar('Adicionar', '.card button'); await wait(400); await shot('10b-remessas');
       log.push('REMESSA: ao digitar=' + cot + ' | ' + await js(`[...document.querySelectorAll('.tabela-remessas tbody tr td')].slice(0, 6).map(x => x.textContent).join(' ')`));
@@ -290,6 +290,8 @@ function rodarSmoke(win) {
       log.push(`IR: sem isenção=${ir1} com reinvestimento=${await ir()}`);
       await shot('12-ir');
       log.push('COMPARAR: ' + await js(`[...document.querySelectorAll('.comparar-ativos tbody tr')].map(t => [...t.children].slice(0, 5).map(x => x.textContent).join(' ')).join(' | ')`));
+      log.push('EM EUROS: ' + await js(`[...document.querySelectorAll('.resultado-euro .tile .value, .resultado-euro .kv span, .resultado-euro p.small')].map(x => x.textContent).join(' | ')`));
+      await js(`document.querySelector('.resultado-euro').scrollIntoView({ block: 'center' })`); await shot('12a-euros');
       await js(`document.querySelector('.comparar-ativos').scrollIntoView({ block: 'center' })`); await shot('12b-comparar');
       await js(`document.querySelector('.ir-total').scrollIntoView({ block: 'center' })`); await shot('13-ir-detalhe');
       await clicar('Previsão', '.tab'); await wait(200);

@@ -438,6 +438,7 @@ export function analisar(p, ctx, opts = {}) {
     tir, cdiBruto, cdiLiquido,
     euro: moedas.EUR?.valor ?? null, bitcoin: moedas.BTC?.valor ?? null,
     vsCdi: recebidoLiquido - cdiLiquido,
+    emEuro: resultadoEuro(saidas, recebidoLiquido, fim, ctx.get('EUR'), (opts.remessas || []).filter(r => r.imovelId === p.id)),
     pctPago: (totalPagoParcelas + totalPrevistoRestante) ? totalPagoParcelas / (totalPagoParcelas + totalPrevistoRestante) : 0,
     parcelasPagas: pagas.length, parcelasTotal: parcelas.length,
     serie,
@@ -726,6 +727,43 @@ export function resumoRemessas(data) {
   const eur = lista.reduce((s, r) => s + r.eur, 0), brl = lista.reduce((s, r) => s + r.brl, 0);
   const mesUltima = Object.keys(ref).sort().at(-1) || null;
   return { lista, eur, brl, cotacao: eur > 0 ? brl / eur : null, ultima: mesUltima ? ref[mesUltima] : null, mesUltima };
+}
+
+/**
+ * O mesmo resultado, visto em euros. Cada pagamento usa a cotação das remessas do imóvel (da mais antiga para a
+ * mais nova, recebidas até o mês do pagamento); o que elas não cobrem usa a cotação do mês do Banco Central.
+ * O lucro é separado em duas partes: o que veio do imóvel (à sua cotação média) e o que veio do câmbio.
+ */
+export function resultadoEuro(saidas, recebido, fim, nivelEur, remessas) {
+  if (!saidas.length || !nivelEur.primeiro) return null;
+  const mes = (d) => d.slice(0, 7);
+  const saldo = remessas.map(r => ({ mes: mes(r.data), data: r.data, brl: Number(r.brl || 0), cotacao: Number(r.brl || 0) / Number(r.eur || 0) }))
+    .filter(r => r.brl > 0 && Number.isFinite(r.cotacao)).sort((a, b) => a.data.localeCompare(b.data));
+  let investidoBrl = 0, investido = 0, coberto = 0;
+  const fluxos = [];
+  for (const f of [...saidas].sort((a, b) => a.data.localeCompare(b.data))) {
+    let falta = -f.valor, eur = 0;
+    investidoBrl += falta;
+    for (const r of saldo) {
+      if (falta <= 0.005) break;
+      if (r.brl <= 0 || r.mes > mes(f.data)) continue;
+      const usa = Math.min(falta, r.brl);
+      r.brl -= usa; falta -= usa; coberto += usa; eur += usa / r.cotacao;
+    }
+    if (falta > 0.005) {
+      if (mes(f.data) < nivelEur.primeiro) return null; // sem cotação para esse mês
+      eur += falta / nivelEur.nivel(mes(f.data));
+    }
+    investido += eur;
+    fluxos.push({ data: f.data, valor: -eur });
+  }
+  const cotacaoFim = nivelEur.nivel(mes(fim)), cotacaoMedia = investidoBrl / investido;
+  const recebidoEur = recebido / cotacaoFim, lucro = recebidoEur - investido;
+  const doImovel = (recebido - investidoBrl) / cotacaoMedia;
+  return {
+    investido, recebido: recebidoEur, lucro, roi: lucro / investido, tir: xirr([...fluxos, { data: fim, valor: recebidoEur }]),
+    doImovel, doCambio: lucro - doImovel, cotacaoMedia, cotacaoFim, coberto, pctCoberto: coberto / investidoBrl,
+  };
 }
 
 // ---------- atualizações ----------
