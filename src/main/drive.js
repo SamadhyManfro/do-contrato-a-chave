@@ -8,7 +8,7 @@ const criarRegistro = require('./registro');
 const { nomeNoDrive } = require('./copias');
 
 const URL_OK = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/;
-const CODIGO = 3; // versão do drive.gs; aumentar nos dois quando as pessoas precisarem colar o código novo
+const CODIGO = 4; // versão do drive.gs; aumentar nos dois quando as pessoas precisarem colar o código novo
 const LIMITE = 35 * 1024 * 1024; // o Apps Script recebe até 50 MB por pedido, e o documento cresce 1/3 no envio
 const hoje = () => new Date().toLocaleDateString('sv'); // AAAA-MM-DD no horário local
 const vazio = (d) => !d?.imoveis?.length && !d?.remessas?.length;
@@ -128,7 +128,7 @@ module.exports = function criarDrive({ arquivo, cofre, lista, aceitarLocal = fal
   const copias = () => emFila(async () => {
     const c = ler();
     return (await pedir(c, 'copias')).copias.sort((a, b) => b.quando.localeCompare(a.quando))
-      .map(x => ({ id: x.id, quando: x.quando, imoveis: x.imoveis, estePC: x.nome.endsWith(`-${c.pc}.json`) }));
+      .map(x => ({ id: x.id, quando: x.quando, imoveis: x.imoveis, estePC: x.pc ? x.pc === c.pc : x.nome.endsWith(`-${c.pc}.json`) }));
   });
   async function baixar(c, id) {
     const partes = [];

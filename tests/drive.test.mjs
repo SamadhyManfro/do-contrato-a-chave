@@ -38,7 +38,7 @@ test('drive: conecta na pasta do link e envia dados e documentos', async (t) => 
   const chave = A.d.script(LINK).match(/CHAVE = '([a-f0-9]{48})'/)[1]; assert.ok(!JSON.stringify(A.d.status()).includes(chave));
   assert.deepEqual(await A.d.enviar(dados()), { ok: true });
   assert.equal(g.vivos('documento')[0].conteudo.toString(), 'conteúdo do contrato'); assert.equal(g.vivos('documento')[0].nome, 'Contrato [a1].pdf');
-  assert.equal(g.vivos('dados')[0].pai, 'pasta-da-pessoa'); assert.match(g.vivos('dados')[0].nome, /^do-contrato-a-chave-\d{4}-\d\d-\d\d-[a-f0-9]{12}\.json$/);
+  assert.equal(g.vivos('dados')[0].pai, 'pasta-da-pessoa'); assert.equal(g.vivos('dados')[0].nome, 'Dados - Do Contrato à Chave.json');
   // nada mudou: não envia; mudou no mesmo dia: atualiza o mesmo arquivo e não repete o documento
   const antes = g.pedidos.length;
   assert.equal((await A.d.enviar(dados())).igual, true); assert.equal(g.pedidos.length, antes);
@@ -58,7 +58,8 @@ test('drive: outro computador restaura sem apagar a cópia do primeiro, e não e
   const r = await B.d.restaurar(c.id);
   assert.equal(r.dados.imoveis[0].nome, 'Apto'); assert.equal(r.documentos, 1); assert.ok(fs.readFileSync(B.doc('abc/a1.pdf')).equals(grande));
   await B.d.enviar(dados('Do B'));
-  assert.equal(g.vivos('dados').length, 2); assert.equal(g.vivos('documento').length, 1);
+  assert.deepEqual(g.vivos('dados').map(a => a.nome), ['Dados - Do Contrato à Chave.json', 'Dados - Do Contrato à Chave (2).json']); assert.equal(g.vivos('documento').length, 1);
+  assert.deepEqual((await B.d.copias()).map(c => c.estePC), [true, false]);
 });
 
 test('drive: o código só alcança o que o app gravou e exige a chave', async (t) => {
@@ -72,17 +73,21 @@ test('drive: o código só alcança o que o app gravou e exige a chave', async (
   await assert.rejects(B.d.conectar(g.base), /outro código/);
 });
 
-test('drive: guarda 30 dias e manda o resto para a lixeira', async (t) => {
+test('drive: um arquivo só, sempre o mesmo, e os antigos (um por dia) vão para a lixeira', async (t) => {
   const { g, pc } = await montar(t), A = pc('a');
-  await A.ligar(); await A.d.enviar(dados('x', []));
-  const meu = g.vivos('dados')[0].nome.slice(-17), por = (dia, fim) => g.novo({ pai: 'pasta-da-pessoa', pasta: false, nome: `do-contrato-a-chave-${dia}${fim}`, descricao: 'app-dados:1' });
-  for (let i = 1; i <= 31; i++) por(`2020-01-${String(i).padStart(2, '0')}`, '-' + meu.slice(-17));
-  por('2019-01-01', '-ffffffffffff.json');
-  await A.d.enviar(dados('y', []));
-  const nomes = g.vivos('dados').map(a => a.nome).filter(x => x.endsWith(meu)).sort();
-  assert.equal(nomes.length, 30); assert.match(nomes[0], /2020-01-03/);
-  assert.equal(g.vivos('dados').filter(a => a.nome.includes('ffffffffffff')).length, 1); // não mexe na cópia de outro computador
-  assert.equal(g.itens.get('arquivo-particular').lixo, false);
+  await A.ligar(); const meuPc = JSON.parse(cofre.decifrar(fs.readFileSync(path.join(A.p, 'drive.dat'), 'utf8'))).pc;
+  // como o código da 0.9.7 deixou
+  const por = (d, dono) => g.novo({ pai: 'pasta-da-pessoa', pasta: false, nome: `do-contrato-a-chave-${d}-${dono}.json`, descricao: 'app-dados:1', conteudo: Buffer.from(JSON.stringify(dados('dia ' + d, []))) });
+  const [v23, v24, v26] = ['2026-12-23', '2026-12-24', '2026-12-26'].map(d => por(d, meuPc)), outro = por('2026-12-20', 'ffffffffffff');
+  g.semEspaco = true; assert.equal((await A.d.enviar(dados('novo', []))).ok, false); g.semEspaco = false;
+  assert.ok(![v23, v24, v26].some(x => x.lixo)); // se não deu para gravar, nada é apagado
+  assert.equal((await A.d.enviar(dados('novo', []))).ok, true);
+  assert.deepEqual(g.vivos('dados').map(a => a.nome), ['Dados - Do Contrato à Chave.json', outro.nome]); // não mexe na cópia de outro computador
+  assert.ok(v23.lixo && v24.lixo && !v26.lixo); assert.equal(g.itens.get('arquivo-particular').lixo, false);
+  // atualiza sempre o mesmo, inclusive quando a resposta se perde
+  g.falharDepois = 'dados'; await A.d.enviar(dados('novo 2', [])); await A.d.enviar(dados('novo 3', []));
+  assert.equal(g.vivos('dados').length, 2); assert.equal(g.vivos('dados')[0].id, v26.id);
+  const copias = await A.d.copias(), minha = copias.find(c => c.estePC); assert.equal(copias.length, 2); assert.equal((await A.d.restaurar(minha.id)).dados.imoveis[0].nome, 'novo 3');
 });
 
 test('drive: falhas não mudam a conexão e explicam o motivo', async (t) => {
@@ -145,7 +150,7 @@ test('drive: documentos com nome original na pasta do imóvel, inclusive os que 
   const A = pc('a', { lista }), a1 = { arquivo: 'a1.pdf', nome: 'Contrato.doc.pdf' }, a2 = { arquivo: 'a2.pdf', nome: 'boleto.pdf' };
   const onde = () => g.vivos('documento').map(d => g.itens.get(d.pai).nome + '/' + d.nome).sort();
   // código da versão 0.9.6
-  g.trocarCodigo = (c) => c.replace('var CODIGO = 3', 'var CODIGO = 2').replace(', arrumar: arrumar', '');
+  g.trocarCodigo = (c) => c.replace('var CODIGO = 4', 'var CODIGO = 2').replace(', arrumar: arrumar', '');
   await A.ligar(); assert.equal((await A.d.enviar(dados('Vila Exemplo', [a1]))).ok, true);
   assert.deepEqual(onde(), ['Documentos - Do Contrato à Chave/Contrato.doc [a1].pdf']); assert.equal(A.d.status().codigoAntigo, true);
   // código novo: arruma o que já estava e envia o próximo direto no lugar
