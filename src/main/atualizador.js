@@ -8,6 +8,10 @@ const { spawn, execFile } = require('child_process');
 // cujo SHA-256 é igual ao publicado pelo GitHub. Nunca mexe na pasta de dados.
 
 const NOME_UNICO = /^DoContratoAChave-[\w.-]+-portatil\.exe$/i;
+// No GitHub o arquivo mantém o nome técnico: ele troca espaços por pontos, e as versões anteriores procuram esse nome para atualizar.
+// No computador da pessoa o app passa a usar este, sempre igual, então os atalhos continuam valendo depois de atualizar.
+const NOME_BONITO = 'Do Contrato A Chave - Portatil.exe', PASTA_ANTIGAS = 'Versoes antigas';
+const NOME_BAIXADO = /^DoContratoAChave-[\w.-]+-portatil(?: ?\(\d+\))?\.exe$/i; // o navegador acrescenta (1) quando repete o download
 const NOME_PARCIAL = /^DoContratoAChave-[\w.-]+\.parcial$/i;
 const dormir = (ms) => new Promise(ok => setTimeout(ok, ms));
 
@@ -123,12 +127,32 @@ async function trocarPasta(origem, destino, vezes) {
 async function guardarAntigo(antigo, atual) {
   if (!antigo || !atual || path.dirname(antigo) !== path.dirname(atual) || antigo === atual) return false;
   if (!NOME_UNICO.test(path.basename(antigo)) || !fs.existsSync(antigo)) return false;
-  const pasta = path.join(path.dirname(atual), 'Versoes antigas');
+  const pasta = path.join(path.dirname(atual), PASTA_ANTIGAS);
   try {
     fs.mkdirSync(pasta, { recursive: true });
     await insistir(() => fs.renameSync(antigo, path.join(pasta, path.basename(antigo))));
     return true;
   } catch { return false; } // fica onde está; não atrapalha
+}
+
+/** O arquivo ainda está com o nome do download? Os guardados em "Versoes antigas" ficam como estão. */
+function precisaNomear(exe) { return !!exe && NOME_BAIXADO.test(path.basename(exe)) && path.basename(path.dirname(exe)) !== PASTA_ANTIGAS && !fs.existsSync(path.join(path.dirname(exe), NOME_BONITO)); }
+
+/**
+ * Arquivo único, com o app já fechado: guarda o .exe anterior (se houver) e dá ao novo o nome definitivo.
+ * Devolve o caminho do novo. Se algo falhar, tudo volta a ser como era.
+ */
+async function nomear(novo, anterior, versaoAnterior, vezes) {
+  const pasta = path.dirname(novo), final = path.join(pasta, NOME_BONITO);
+  if (!NOME_BAIXADO.test(path.basename(novo)) || !fs.existsSync(novo)) return novo;
+  let guardado = null;
+  if (anterior && anterior !== novo && path.dirname(anterior) === pasta && fs.existsSync(anterior) && (path.basename(anterior) === NOME_BONITO || NOME_BAIXADO.test(path.basename(anterior)))) {
+    guardado = path.join(pasta, PASTA_ANTIGAS, `DoContratoAChave-${/^[\w.-]+$/.test(versaoAnterior || '') ? versaoAnterior : 'anterior'}-portatil.exe`);
+    try { fs.mkdirSync(path.dirname(guardado), { recursive: true }); await insistir(() => fs.renameSync(anterior, guardado), vezes); } catch { return novo; }
+  }
+  if (fs.existsSync(final)) return novo; // outro arquivo da pessoa com esse nome: não mexe
+  try { await insistir(() => fs.renameSync(novo, final), vezes); return final; }
+  catch { if (guardado) try { fs.renameSync(guardado, anterior); } catch { /* continua em "Versoes antigas" */ } return novo; }
 }
 
 /** Apaga downloads interrompidos. */
@@ -139,4 +163,4 @@ function limparSobras(pastaExe, pastaZip) {
   } catch { /* tenta de novo na próxima abertura */ }
 }
 
-module.exports = { escolherArquivo, baixar, descompactar, abrir, esperarFechar, trocarPasta, guardarAntigo, limparSobras };
+module.exports = { escolherArquivo, baixar, descompactar, abrir, esperarFechar, trocarPasta, guardarAntigo, limparSobras, precisaNomear, nomear };

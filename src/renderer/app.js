@@ -61,10 +61,12 @@ function parseNum(s) {
   return isNaN(n) ? 0 : n;
 }
 
+const LIMITES = { date: ['1900-01-01', '2199-12-31'], month: ['1900-01', '2199-12'] }; // ano com 4 algarismos
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   if (attrs) for (const [k, v] of Object.entries(attrs)) {
     if (v == null || v === false) continue;
+    if (k === 'type' && LIMITES[v]) [el.min, el.max] = LIMITES[v];
     if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
     else if (k === 'class') el.className = v;
     else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
@@ -87,7 +89,7 @@ function toast(msg) {
 }
 
 let saveTimer = null;
-const sv = { fase: '', quando: null }; // salvamento neste computador: 'salvando', 'erro' ou ''
+const sv = { fase: '', quando: null, falhas: 0 }; // salvamento neste computador: 'salvando', 'erro' ou ''
 function salvar() {
   clearTimeout(saveTimer);
   sv.fase = 'salvando'; pintarSalvo();
@@ -100,14 +102,22 @@ function salvar() {
       if (!saveTimer) sv.fase = '';
       sv.quando = new Date();
       agendarDrive(); pintarSalvo();
-    }).catch(e => { sv.fase = 'erro'; pintarSalvo(); toast('Erro ao salvar: ' + e.message); });
+      sv.falhas = 0;
+    }).catch(e => {
+      sv.fase = 'erro'; pintarSalvo();
+      if (!sv.falhas++) toast('Não foi possível salvar. O app vai tentar de novo sozinho. ' + msgErro(e));
+      if (!saveTimer) saveTimer = setTimeout(salvar, 5000);
+    });
   }, 250);
 }
 // fechar a janela logo depois de editar não pode perder a alteração; se falta enviar ao Drive, pergunta antes
 let fecharJa = false;
 addEventListener('beforeunload', (e) => {
   const falta = envioPendente();
-  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; sv.fase = ''; window.api.salvarAgora(state.data); agendarDrive(); }
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null;
+    if (!window.api.salvarAgora(state.data) && !fecharJa) { e.preventDefault(); salvar(); setTimeout(modalNaoSalvou, 0); return; } // não fecha perdendo a alteração
+    sv.fase = ''; agendarDrive();
+  }
   if (falta && !fecharJa) { e.preventDefault(); setTimeout(modalFechar, 0); }
 });
 function commit({ rerender = true, checarIndices = false } = {}) {
@@ -182,12 +192,28 @@ function inMoney(obj, key, opts = {}) {
 function inNum(obj, key, opts = {}) {
   return h('input', { type: 'number', step: opts.step || 'any', min: opts.min, placeholder: opts.placeholder, value: obj[key] ?? '', onchange: (e) => { obj[key] = e.target.value === '' ? '' : Number(e.target.value); commit(opts); } });
 }
-function inMonth(obj, key, opts = {}) {
-  return h('input', { type: 'month', value: obj[key] || '', onchange: (e) => { obj[key] = e.target.value; commit(opts); } });
+/**
+ * Enquanto a pessoa digita, a data fica incompleta (ano 0002, 0020…): só vale quando está inteira.
+ * E a tela só é redesenhada ao sair do campo, senão o próximo número cairia de novo no dia.
+ */
+function inData(type, obj, key, opts) {
+  let digitando = false, redesenhar = false;
+  return h('input', { type, value: obj[key] || '',
+    onkeydown: (e) => { digitando = e.key !== 'Enter'; if (!digitando && redesenhar) { redesenhar = false; commit(opts); } },
+    onpointerdown: () => { digitando = false; },
+    onchange: (e) => {
+      if (!e.target.validity.valid || (obj[key] || '') === e.target.value) return;
+      obj[key] = e.target.value;
+      if (digitando) { redesenhar = true; commit({ rerender: false }); } else commit(opts);
+    },
+    onblur: (e) => {
+      if (redesenhar) { redesenhar = false; commit(opts); }
+      if (e.target.validity.valid || !e.target.isConnected) return;
+      e.target.value = ''; e.target.value = obj[key] || ''; toast('Data incompleta: mantive a anterior');
+    } });
 }
-function inDate(obj, key, opts = {}) {
-  return h('input', { type: 'date', value: obj[key] || '', onchange: (e) => { obj[key] = e.target.value; commit(opts); } });
-}
+const inMonth = (obj, key, opts = {}) => inData('month', obj, key, opts);
+const inDate = (obj, key, opts = {}) => inData('date', obj, key, opts);
 function inSelect(obj, key, options, opts = {}) {
   return h('select', { onchange: (e) => { obj[key] = e.target.value; commit(opts); } },
     options.map(([v, l]) => h('option', { value: v, selected: String(obj[key]) === String(v) }, l)));
@@ -226,6 +252,14 @@ function abrirModal(titulo, corpo, botoes, cancelar = 'Cancelar') {
 function confirmar(msg, acao, rotulo = 'Excluir') {
   abrirModal('Confirmar', h('p', null, msg), h('button', { class: 'btn primary', onclick: () => { $modal.close(); acao(); } }, rotulo));
 }
+
+// Quem não tem prática clica duas vezes em tudo: o segundo clique não repete a ação.
+addEventListener('click', (e) => { if (e.detail > 1 && e.target.closest?.('.btn.primary, .nav-add')) { e.stopPropagation(); e.preventDefault(); } }, true);
+// Data incompleta ou com ano impossível não é aceita ao confirmar um formulário.
+addEventListener('click', (e) => {
+  const bt = e.target.closest?.('.btn.primary'), errada = bt && [...(bt.closest('dialog, .card') || $main).querySelectorAll('input[type=date], input[type=month]')].find(x => !x.validity.valid);
+  if (errada) { e.stopPropagation(); e.preventDefault(); errada.focus(); toast('Confira a data: ela está incompleta ou com o ano errado'); }
+}, true);
 
 // ================= gráficos =================
 function destruirGraficos() { while (charts.length) charts.pop().destroy(); }
@@ -814,7 +848,8 @@ function abaParcelas(p) {
 function exportarCsvParcelas(p, lista) {
   const n = (v) => v == null || v === '' ? '' : Number(v).toFixed(2).replace('.', ',');
   const linhas = [['Vencimento', 'Tipo', 'Descrição', 'Valor-base', 'Fator', 'Valor corrigido', 'Status', 'Pago em', 'Valor pago']];
-  for (const x of lista) linhas.push([x.vencimento, E.TIPOS_PARCELA[x.tipo], x.descricao || '', n(x.valorBase), String(x.fator.toFixed(6)).replace('.', ','), n(x.valorCorrigido), x.status, x.pago ? fmtData(x.pago.data) : '', x.pago ? n(x.pago.valor) : '']);
+  for (const x of lista) linhas.push([x.vencimento, E.TIPOS_PARCELA[x.tipo], /^[=+\-@\t\r]/.test(x.descricao || '') ? `'${x.descricao}` : x.descricao || '', // no Excel, texto nunca vira fórmula
+     n(x.valorBase), String(x.fator.toFixed(6)).replace('.', ','), n(x.valorCorrigido), x.status, x.pago ? fmtData(x.pago.data) : '', x.pago ? n(x.pago.valor) : '']);
   const csv = linhas.map(l => l.map(v => /[;"\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v).join(';')).join('\r\n');
   window.api.exportarCsv(`parcelas-${(p.nome || 'imovel').replace(/[^\w-]+/g, '_')}.csv`, csv).then(r => r && toast('Arquivo CSV exportado'));
 }
@@ -829,6 +864,7 @@ function modalPagar(p, par) {
       h('p', { class: 'hint' }, `Valor previsto: ${brl(par.valorCorrigido)}${par.estimado ? ' (com índice projetado)' : ''}. Informe o valor exato do boleto pago.`),
       h('div', { class: 'form' }, field('Data do pagamento', dt), field('Valor pago (R$)', inp), listaAnexosParcela(p, par.id))),
     h('button', { class: 'btn primary', onclick: () => {
+      if (!E.lerDinheiro(inp.value)) return toast('Informe o valor pago');
       orig.pago = { data: dt.value || hojeISO(), valor: E.lerDinheiro(inp.value) };
       $modal.close(); commit(); toast('Pagamento registrado');
     } }, 'Confirmar pagamento'));
@@ -855,23 +891,24 @@ function modalParcela(p, par) {
       field('Pago em', pData), field('Valor pago (R$)', pVal, 'Vazio = valor corrigido'), novo ? null : listaAnexosParcela(p, orig.id)),
     [!novo ? h('button', { class: 'btn danger', style: { marginRight: 'auto' }, onclick: () => { $modal.close(); confirmar('Excluir esta parcela?', () => { p.parcelas = p.parcelas.filter(x => x.id !== orig.id); commit(); }); } }, 'Excluir') : null,
       h('button', { class: 'btn primary', onclick: () => {
+        if (!venc.value) return toast('Informe o vencimento'); // antes de mexer na parcela
         const alvo = orig || { id: E.novoId() };
         Object.assign(alvo, { tipo: tipo.value, vencimento: venc.value, valorBase: E.lerDinheiro(val.value), descricao: desc.value, corrige: corr.checked });
         if (pagoChk.checked) {
           const valor = pVal.value.trim() ? E.lerDinheiro(pVal.value) : (par ? Math.round(par.valorCorrigido * 100) / 100 : alvo.valorBase);
           alvo.pago = { data: pData.value || hojeISO(), valor };
         } else alvo.pago = null;
-        if (!alvo.vencimento) return toast('Informe o vencimento');
         if (novo) p.parcelas.push(alvo);
         $modal.close(); commit();
       } }, 'Salvar')]);
 }
 
+const MAX_SERIE = 600; // 50 anos de parcelas mensais
 function modalSerie(p) {
   const hoje = ctx().hoje;
   const tipo = h('select', null, Object.entries(E.TIPOS_PARCELA).map(([k, l]) => h('option', { value: k, selected: k === 'mensal' }, l)));
   const ini = h('input', { type: 'month', value: E.addMonths(hoje, 1) });
-  const qtd = h('input', { type: 'number', min: 1, value: 36 });
+  const qtd = h('input', { type: 'number', min: 1, max: MAX_SERIE, value: 36 });
   const intervalo = h('select', null, [[1, 'Mensal'], [2, 'Bimestral'], [3, 'Trimestral'], [6, 'Semestral'], [12, 'Anual']].map(([v, l]) => h('option', { value: v }, l)));
   const val = campoDinheiro();
   const desc = h('input', { type: 'text', placeholder: 'ex.: Parcela, Balão anual…' });
@@ -886,8 +923,10 @@ function modalSerie(p) {
         field('Valor-base de cada (R$)', val), field('Descrição', desc),
         field('Marcar como pagas até (opcional)', pagasAte, 'Para parcelas antigas: marca como pagas pelo valor corrigido. Depois você pode ajustar cada uma.', true))),
     h('button', { class: 'btn primary', onclick: () => {
-      if (!ini.value || !(Number(qtd.value) > 0) || !E.lerDinheiro(val.value)) return toast('Preencha início, quantidade e valor');
-      const novas = E.gerarSerie({ tipo: tipo.value, inicio: ini.value, quantidade: Number(qtd.value), intervalo: Number(intervalo.value), valor: E.lerDinheiro(val.value), descricao: desc.value });
+      const quantidade = Math.floor(Number(qtd.value));
+      if (!ini.value || !(quantidade > 0) || !E.lerDinheiro(val.value)) return toast('Preencha início, quantidade e valor');
+      if (quantidade > MAX_SERIE) return toast(`Confira a quantidade: o máximo é ${MAX_SERIE} parcelas por vez`);
+      const novas = E.gerarSerie({ tipo: tipo.value, inicio: ini.value, quantidade, intervalo: Number(intervalo.value), valor: E.lerDinheiro(val.value), descricao: desc.value });
       p.parcelas.push(...novas);
       if (pagasAte.value) {
         const c = ctx();
@@ -1389,25 +1428,25 @@ function viewIndices() {
 }
 
 // ================= SALVAMENTO E GOOGLE DRIVE =================
-const gd = { status: null, enviando: false, conferindo: false, pendente: false, timer: null };
+const gd = { status: null, enviando: false, conferindo: false, pendente: false, timer: null, parte: null };
 /** Há alteração que ainda não chegou ao Google Drive? */
 const envioPendente = () => !!gd.status?.conectado && (sv.fase === 'salvando' || !!gd.timer || gd.pendente || (gd.enviando && !gd.conferindo));
 function agendarDrive() {
   if (!gd.status?.conectado) return;
   clearTimeout(gd.timer);
-  gd.timer = setTimeout(() => enviarDrive(), 5000); // junta as edições seguidas num envio só
+  gd.timer = setTimeout(() => enviarDrive(), 2500); // junta as edições seguidas num envio só
 }
 /** Manda tudo de uma vez: documentos novos, dados, resumo e histórico. */
 async function enviarDrive({ forcar = false, conferir = false } = {}) {
   if (!gd.status?.conectado) return null;
   clearTimeout(gd.timer); gd.timer = null;
   if (gd.enviando) { gd.pendente = true; return null; }
-  gd.enviando = true; gd.conferindo = conferir; pintarSalvo();
+  gd.enviando = true; gd.conferindo = conferir; gd.parte = null; pintarSalvo();
   const antes = gd.status;
   let r;
   try { r = await window.api.drive.enviar(state.data, forcar, montarResumo(state.data, ctx()), conferir); } catch (e) { r = { ok: false, erro: msgErro(e) }; }
   gd.status = await window.api.drive.status();
-  gd.enviando = gd.conferindo = false;
+  gd.enviando = gd.conferindo = false; gd.parte = null;
   if (gd.pendente) { gd.pendente = false; agendarDrive(); }
   pintarSalvo();
   if (r.repostos) toast(r.repostos === 1 ? '1 arquivo que faltava no Google Drive foi salvo de novo' : `${r.repostos} arquivos que faltavam no Google Drive foram salvos de novo`);
@@ -1415,6 +1454,11 @@ async function enviarDrive({ forcar = false, conferir = false } = {}) {
   if (gd.status.codigoAntigo !== antes.codigoAntigo || gd.status.registro !== antes.registro || gd.status.registroErro !== antes.registroErro) { if (state.view.tipo === 'config') agendarRender(); }
   return r;
 }
+// a conferência achou algo para enviar, ou mais uma parte chegou ao Drive
+window.api.drive.aoProgredir((parte) => { if (!gd.enviando) return; gd.conferindo = false; gd.parte = parte; pintarSalvo(); });
+/** Barrinha discreta: anda conforme os documentos chegam; sem documentos, só mostra que está em andamento. */
+function barraEnvio() { const b = h('span', { class: 'barra-envio', 'aria-hidden': 'true' }, h('i')); ajustarBarra(b); return b; }
+function ajustarBarra(b) { b.classList.toggle('solta', !gd.parte); b.firstChild.style.width = gd.parte ? `${Math.round(gd.parte * 100)}%` : ''; }
 function horaDe(iso) {
   const d = new Date(iso), hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   return d.toDateString() === new Date().toDateString() ? `às ${hora}` : `em ${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}, ${hora}`;
@@ -1436,16 +1480,24 @@ function indicadorSalvo() {
     : on && s.ultimoErro ? ['err', '⚠', 'Salvo no computador, mas não no Drive']
     : on && s.ultimoEnvio ? ['ok', '✓', `Tudo salvo ${horaDe(s.ultimoEnvio)}${atencao ? ' · veja o aviso' : ''}`]
     : sv.quando ? ['ok', '✓', `Salvo neste computador ${horaDe(sv.quando)}`] : ['', '', ''];
-  return h('button', { class: `salvo-ind ${cls}`, hidden: !texto, title: on ? textoDrive() : 'Seus dados ficam neste computador. Para ter uma cópia no Google Drive, abra Configurações.', 'aria-live': 'polite', onclick: () => go('config') }, icone, h('span', null, texto));
+  return h('button', { class: `salvo-ind ${cls}`, hidden: !texto, title: on ? textoDrive() : 'Seus dados ficam neste computador. Para ter uma cópia no Google Drive, abra Configurações.', 'aria-live': 'polite', onclick: () => go('config') }, icone, h('span', { class: 'salvo-txt' }, h('span', null, texto), on && texto === 'Salvando…' ? barraEnvio() : null));
 }
 function pintarSalvo() {
-  document.querySelector('.salvo-ind')?.replaceWith(indicadorSalvo());
+  const velho = document.querySelector('.salvo-ind'), novo = velho && indicadorSalvo();
+  // mesmo status: não troca o botão, para a barra andar sem recomeçar
+  if (velho && velho.className === novo.className && velho.textContent === novo.textContent && !!velho.querySelector('.barra-envio') === !!novo.querySelector('.barra-envio')) velho.title = novo.title;
+  else velho?.replaceWith(novo);
+  document.querySelectorAll('.barra-envio').forEach(ajustarBarra);
   const el = document.querySelector('.drive-status');
   if (el) { el.className = 'small drive-status ' + (gd.status?.ultimoErro && !gd.enviando ? 'neg' : 'muted'); el.textContent = textoDrive(); }
 }
+function modalNaoSalvou() {
+  abrirModal('Sua última alteração ainda não foi salva', h('p', null, 'O arquivo de dados não aceitou a gravação. Outro programa pode estar usando o arquivo, ou o disco pode estar cheio. O app continua tentando.'),
+    h('button', { class: 'btn danger', onclick: () => { fecharJa = true; window.api.fechar(); } }, 'Fechar e perder a alteração'), 'Voltar ao app');
+}
 function modalFechar() {
   const fechar = () => { fecharJa = true; window.api.fechar(); };
-  const aviso = h('p', { class: 'small muted', role: 'status' }, h('span', { class: 'spin' }), ' Salvando no Google Drive. O app fecha sozinho quando terminar.');
+  const aviso = h('p', { class: 'small muted', role: 'status' }, h('span', { class: 'spin' }), ' Salvando no Google Drive. O app fecha sozinho quando terminar.', barraEnvio());
   const esperar = h('button', { class: 'btn primary', onclick: () => { esperar.disabled = true; esperar.textContent = 'Aguardando…'; } }, 'Aguardar e fechar');
   abrirModal('O app ainda está salvando', h('div', null,
     h('p', null, 'Suas alterações já estão salvas neste computador, mas ainda não terminaram de ir para o Google Drive.'),
@@ -1535,7 +1587,7 @@ function cardDrive() {
     h('ul', { class: 'small muted passos' },
       h('li', null, h('b', null, 'Um arquivo só: '), 'o app atualiza sempre o mesmo arquivo de dados. Para voltar a uma versão anterior, no Google Drive, clique com o botão direito no arquivo e abra o histórico de versões (o Google guarda por cerca de 30 dias).'),
       h('li', null, h('b', null, 'Registro: '), 'a pasta também tem uma planilha do Google com o resumo de cada imóvel e o histórico do que mudou. Ela é só para consulta: o que for escrito nela não volta para o app.')),
-    s?.conectado && (s.codigoAntigo || s.registroErro) ? h('div', { class: 'note' }, h('b', null, s.codigoAntigo ? 'Atualize o código do Google para o app usar um arquivo de dados só e apagar do Drive os documentos que você excluir aqui. ' : 'A planilha de registro precisa de atenção. '), 'A cópia dos dados continua funcionando.',
+    s?.conectado && (s.codigoAntigo || s.registroErro) ? h('div', { class: 'note' }, h('b', null, s.codigoAntigo ? 'Atualize o código do Google: os documentos vão mais rápido para o Drive, e os que você excluir aqui saem de lá também. ' : 'A planilha de registro precisa de atenção. '), 'A cópia dos dados continua funcionando.',
       h('ol', { class: 'passos' },
         h('li', null, h('button', { class: 'btn sm', onclick: () => window.api.drive.copiarCodigo().then(() => toast('Código copiado')).catch(e => toast(msgErro(e))) }, 'Copiar código novo')),
         h('li', null, 'Em ', h('b', null, 'script.google.com'), ', abra o projeto que você criou para o app, apague tudo, cole o código e salve (Ctrl+S).'),

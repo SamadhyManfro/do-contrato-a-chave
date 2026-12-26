@@ -166,6 +166,7 @@ test('SAC e Price conferem com as fórmulas', () => {
   near(price.primeira, pmt, 1e-4); near(price.ultima, pmt, 1e-4); near(price.linhas.at(-1).saldo, 0);
   near(sac.cet, finBase.taxaAnual / 100, 1e-6); near(price.cet, finBase.taxaAnual / 100, 1e-6); // sem encargos, CET = taxa
   near(E.simularFinanciamento({ ...finBase, taxaAnual: 0, sistema: 'Price' }).totalPago, 100000, 1e-4);
+  assert.equal(E.simularFinanciamento({ ...finBase, valor: 0.001 }), null); // travava a tela
   assert.equal(E.simularFinanciamento({ ...finBase, valor: 0 }), null);
   assert.equal(E.simularFinanciamento({ ...finBase, taxaAnual: NaN }), null);
 });

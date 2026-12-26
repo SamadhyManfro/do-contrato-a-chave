@@ -290,6 +290,13 @@ code { color: var(--text); }
 .salvo-ind[hidden] { display: none; }
 .salvo-ind:hover { text-decoration: underline; }
 .salvo-ind .spin { flex: none; }
+
+.salvo-txt { flex: 1; min-width: 0; }
+.barra-envio { display: block; height: 3px; margin-top: 5px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, currentColor 22%, transparent); }
+.barra-envio i { display: block; height: 100%; border-radius: 2px; background: #5aa2ec; transition: width .4s ease; }
+.barra-envio.solta i { width: 35%; animation: barra 1.3s ease-in-out infinite; }
+@keyframes barra { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .barra-envio.solta i { width: 100%; animation: none; opacity: .5; } }
 .salvo-ind.ok { color: #7fd6a4; }
 .salvo-ind.err { color: #f3a3a3; }
 

@@ -51,7 +51,7 @@ export async function criarGoogleFalso(lerCodigo) {
   const srv = http.createServer((q, r) => {
     const partes = []; q.on('data', x => partes.push(x)); q.on('end', () => {
       if (q.method === 'GET') return r.end(respostas.get(q.url) ?? 'nada');
-      const corpo = Buffer.concat(partes).toString(), acao = JSON.parse(corpo).acao, espera = g.demora(corpo);
+      const corpo = Buffer.concat(partes).toString(), acao = JSON.parse(corpo)?.acao, espera = g.demora(corpo);
       g.pedidos.push(acao);
       const saida = g.semAcesso ? '<html>Fazer login</html>' : vm.runInNewContext(`${g.trocarCodigo(lerCodigo())}\n;doPost(pedido).texto`, { ...servicos, pedido: { postData: { contents: corpo } } });
       if (g.falharDepois === acao) { g.falharDepois = null; return q.socket.destroy(); } // gravou, mas a resposta se perdeu

@@ -71,3 +71,18 @@ test('atualização do arquivo único: guarda só o .exe antigo do app, na mesma
     assert.deepEqual(fs.readdirSync(d).sort(), ['DoContratoAChave-1.1.0-portatil.exe', 'Versoes antigas', 'importante.exe']);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
+
+test('arquivo único: ganha o nome definitivo depois de fechar, guarda o anterior e não mexe em arquivo dos outros', async () => {
+  const d = tmp(), em = (...n) => path.join(d, ...n), B = 'Do Contrato A Chave - Portatil.exe', ler = (...n) => fs.readFileSync(em(...n), 'utf8');
+  try {
+    const v1 = em('DoContratoAChave-1.0.0-portatil (1).exe'), v2 = em('DoContratoAChave-1.1.0-portatil.exe');
+    fs.writeFileSync(v1, 'v1'); assert.equal(A.precisaNomear(v1), true);
+    assert.equal(await A.nomear(v1, null, null, 1), em(B)); assert.equal(ler(B), 'v1'); assert.equal(A.precisaNomear(em(B)), false);
+    fs.writeFileSync(v2, 'v2'); assert.equal(A.precisaNomear(v2), false); // já existe um com o nome definitivo
+    assert.equal(await A.nomear(v2, null, null, 1), v2); assert.equal(ler(B), 'v1');
+    assert.equal(await A.nomear(v2, em(B), '1.0.0', 1), em(B)); assert.equal(ler(B), 'v2'); assert.equal(ler('Versoes antigas', 'DoContratoAChave-1.0.0-portatil.exe'), 'v1');
+    assert.equal(A.precisaNomear(em('Versoes antigas', 'DoContratoAChave-1.0.0-portatil.exe')), false);
+    fs.writeFileSync(em('importante.exe'), 'x'); assert.equal(await A.nomear(em('importante.exe'), null, null, 1), em('importante.exe')); assert.ok(fs.existsSync(em('importante.exe')));
+    fs.writeFileSync(v2, 'v3'); await A.nomear(v2, em('importante.exe'), '1.1.0', 1); assert.ok(fs.existsSync(em('importante.exe'))); assert.equal(ler(B), 'v2');
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});

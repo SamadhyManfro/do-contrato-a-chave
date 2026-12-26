@@ -94,9 +94,14 @@ function descreverMudancas(antes, depois) {
 /** Data e hora deste computador como número de série de planilha, para não depender do fuso do Google. */
 const serial = (d = new Date()) => (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) - Date.UTC(1899, 11, 30)) / 86400000;
 
-module.exports = function criarRegistro(arquivo) {
-  const ler = () => { try { return JSON.parse(fs.readFileSync(arquivo, 'utf8')); } catch { return {}; } };
-  const gravar = (r) => { fs.mkdirSync(path.dirname(arquivo), { recursive: true }); fs.writeFileSync(arquivo + '.tmp', JSON.stringify(r)); fs.renameSync(arquivo + '.tmp', arquivo); };
+/** O arquivo repete os dados dos imóveis fora da pasta do app, por isso fica cifrado como a conexão. */
+module.exports = function criarRegistro(arquivo, cofre) {
+  function ler() {
+    let t; try { t = fs.readFileSync(arquivo, 'utf8'); } catch { return {}; }
+    try { return JSON.parse(cofre.decifrar(t)); } catch { /* versões antigas gravavam sem cifrar */ }
+    try { const r = JSON.parse(t); gravar(r); return r; } catch { return {}; }
+  }
+  const gravar = (r) => { fs.mkdirSync(path.dirname(arquivo), { recursive: true }); fs.writeFileSync(arquivo + '.tmp', cofre.cifrar(JSON.stringify(r))); fs.renameSync(arquivo + '.tmp', arquivo); };
 
   const recorte = (dados) => ({ imoveis: dados.imoveis || [], remessas: dados.remessas || [] });
   const juntar = (r, base, linhas) => { const fila = [...(r.fila || []), { id: randomBytes(6).toString('hex'), quando: serial(), linhas }].slice(-MAX_LOTES); gravar({ base, fila }); return fila; };

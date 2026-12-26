@@ -95,8 +95,8 @@ test('drive: o que for apagado no Drive é salvo de novo ao abrir o app', async 
   A.por('abc/a1.pdf', 'um'); A.por('abc/a2.pdf', 'dois'); await A.ligar(); await A.d.enviar(dois);
   const doc = (n) => g.vivos('documento').find(a => a.nome.startsWith(n) && !g.itens.get(a.pai).lixo), conferir = () => A.d.enviar(dois, false, null, true);
   // está tudo lá: só olha, não grava nada; sem pedir a conferência, nem olha
-  g.pedidos.length = 0; assert.deepEqual(await conferir(), { ok: true, igual: true }); assert.deepEqual(g.pedidos, ['documentos', 'copias']);
-  await A.d.enviar(dois); assert.equal(g.pedidos.length, 2);
+  g.pedidos.length = 0; assert.deepEqual(await conferir(), { ok: true, igual: true }); assert.deepEqual(g.pedidos, ['documentos']);
+  await A.d.enviar(dois); assert.equal(g.pedidos.length, 1);
   // ao salvar, vai só a alteração, sem consultar a lista de arquivos
   dois.imoveis[0].nome = 'Outro'; g.pedidos.length = 0; await A.d.enviar(dois); assert.ok(!g.pedidos.includes('documentos') && !g.pedidos.includes('copias'));
   // documento na lixeira, documento apagado de vez, arquivo de dados e a pasta inteira
@@ -114,7 +114,7 @@ test('drive: o que for apagado no Drive é salvo de novo ao abrir o app', async 
 test('drive: documento excluído no app sai do Drive, e só ele', async (t) => {
   const { g, pc, usar } = await montar(t), A = pc('a'), doc = (n) => ({ arquivo: `a${n}.pdf`, nome: `Doc ${n}.pdf` });
   A.por('abc/a1.pdf', 'um'); A.por('abc/a2.pdf', 'dois'); A.d.excluir('abc/a1.pdf'); // sem conexão, não faz nada
-  g.trocarCodigo = (c) => c.replace('var CODIGO = 5', 'var CODIGO = 4').replace(', apagar: apagar', '');
+  g.trocarCodigo = (c) => c.replace(/var CODIGO = \d+/, 'var CODIGO = 4').replace(', apagar: apagar', '').replace(', lote: gravarLote', '').replace('if (d.copias)', 'if (false)');
   await A.ligar(); await A.d.enviar(dados('Apto', [doc(1), doc(2)]));
   // com o código antigo no Google, nada falha e a exclusão espera
   fs.rmSync(A.doc('abc/a1.pdf')); A.d.excluir('abc/a1.pdf'); assert.equal((await A.d.enviar(dados('Apto', [doc(2)]))).ok, true); assert.equal(g.vivos('documento').length, 2);
@@ -127,6 +127,24 @@ test('drive: documento excluído no app sai do Drive, e só ele', async (t) => {
   assert.deepEqual(g.vivos('documento').map(a => a.conteudo.toString()), ['dois']); assert.equal(g.itens.get('arquivo-particular').lixo, false);
 });
 
+test('drive: muitos documentos vão juntos e ao mesmo tempo, sem repetir nem perder nenhum', async (t) => {
+  const { g, pc } = await montar(t), A = pc('a'), docs = Array.from({ length: 25 }, (_, i) => ({ arquivo: `a${i}.pdf`, nome: `Doc ${i}.pdf` }));
+  docs.forEach((d, i) => A.por('abc/' + d.arquivo, 'conteúdo ' + i)); await A.ligar();
+  let agora = 0, maximo = 0; g.demora = () => { maximo = Math.max(maximo, ++agora); setTimeout(() => agora--, 40); return 40; };
+  const partes = []; g.pedidos.length = 0; g.falharDepois = 'lote';
+  const enviar = (forcar) => A.d.enviar(dados('Apto', docs), forcar, null, false, (p) => partes.push(p));
+  assert.equal((await enviar()).ok, false); assert.equal(g.pedidos.includes('dados'), false); // os dados nunca vão antes dos documentos
+  assert.equal((await enviar()).ok, true); assert.equal(g.vivos('documento').length, 25);
+  assert.deepEqual(new Set(g.vivos('documento').map(a => a.conteudo.toString())).size, 25);
+  assert.ok(maximo > 1 && maximo <= 3, 'ao mesmo tempo: ' + maximo); assert.ok(g.pedidos.filter(p => p === 'lote').length <= 4);
+  partes.length = 0; g.vivos('documento').forEach(a => { a.lixo = true; }); await enviar(true);
+  assert.equal(partes[0], 0); assert.deepEqual(partes, [...partes].sort((a, b) => a - b)); assert.ok(partes.length > 2 && partes.at(-1) < 1);
+  // com o código antigo no Google, continua um documento por pedido
+  g.trocarCodigo = (c) => c.replace(/var CODIGO = \d+/, 'var CODIGO = 5').replace(', lote: gravarLote', '').replace('if (d.copias)', 'if (false)');
+  g.vivos('documento').forEach(a => { a.lixo = true; }); g.pedidos.length = 0; assert.equal((await enviar(true)).ok, true);
+  assert.equal(g.pedidos.filter(p => p === 'documento').length, 25); assert.equal(g.vivos('documento').length, 25);
+});
+
 test('drive: falhas não mudam a conexão e explicam o motivo', async (t) => {
   const { g, pc } = await montar(t), A = pc('a', { limite: 10 });
   await assert.rejects(A.d.conectar('https://docs.google.com/x'), /exec/); await assert.rejects(A.d.conectar(g.base), /primeiro o link/);
@@ -136,7 +154,7 @@ test('drive: falhas não mudam a conexão e explicam o motivo', async (t) => {
   await A.ligar();
   g.semEspaco = true; assert.match((await A.d.enviar(dados('x', []))).erro, /sem espaço/); g.semEspaco = false;
   // a resposta se perdeu depois de gravar: a tentativa seguinte não repete o documento
-  A.por('abc/a1.pdf', 'pequeno'); g.falharDepois = 'documento';
+  A.por('abc/a1.pdf', 'pequeno'); g.falharDepois = 'lote';
   assert.match((await A.d.enviar(dados())).erro, /Sem conexão/); assert.equal((await A.d.enviar(dados())).ok, true);
   assert.equal(g.vivos('documento').length, 1); assert.equal(A.d.status().ultimoErro, null);
   // documento grande demais fica de fora, com aviso, e não trava o resto
@@ -187,7 +205,7 @@ test('drive: documentos com nome original na pasta do imóvel, inclusive os que 
   const A = pc('a', { lista }), a1 = { arquivo: 'a1.pdf', nome: 'Contrato.doc.pdf' }, a2 = { arquivo: 'a2.pdf', nome: 'boleto.pdf' };
   const onde = () => g.vivos('documento').map(d => g.itens.get(d.pai).nome + '/' + d.nome).sort();
   // código da versão 0.9.6
-  g.trocarCodigo = (c) => c.replace('var CODIGO = 5', 'var CODIGO = 2').replace(', arrumar: arrumar', '');
+  g.trocarCodigo = (c) => c.replace(/var CODIGO = \d+/, 'var CODIGO = 2').replace(', arrumar: arrumar', '');
   await A.ligar(); assert.equal((await A.d.enviar(dados('Vila Exemplo', [a1]))).ok, true);
   assert.deepEqual(onde(), ['Documentos - Do Contrato à Chave/Contrato.doc [a1].pdf']); assert.equal(A.d.status().codigoAntigo, true);
   // código novo: arruma o que já estava e envia o próximo direto no lugar

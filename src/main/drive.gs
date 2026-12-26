@@ -9,7 +9,7 @@ var PASTA = '__PASTA__';
 var NOME_DADOS = 'Dados - Do Contrato à Chave';
 var NOME_DOCUMENTOS = 'Documentos - Do Contrato à Chave';
 var NOME_REGISTRO = 'Registro - Do Contrato à Chave';
-var CODIGO = 5; // versão deste código, para o app avisar quando for preciso trocar
+var CODIGO = 6; // versão deste código, para o app avisar quando for preciso trocar
 var PARTE = 6 * 1024 * 1024; // os documentos voltam para o app em partes deste tamanho
 
 /** Execute esta função uma vez (botão Executar) para o Google pedir a autorização. Ela cria a planilha de registro. */
@@ -26,10 +26,10 @@ function doPost(e) {
   try {
     var d = JSON.parse(e.postData.contents);
     if (d.chave !== CHAVE) throw new Error('CHAVE_INVALIDA');
-    var acoes = { testar: testar, documentos: listarDocumentos, documento: gravarDocumento, dados: gravarDados, copias: listarCopias, baixar: baixar, arrumar: arrumar, apagar: apagar };
+    var acoes = { testar: testar, documentos: listarDocumentos, documento: gravarDocumento, lote: gravarLote, dados: gravarDados, copias: listarCopias, baixar: baixar, arrumar: arrumar, apagar: apagar };
     if (!Object.prototype.hasOwnProperty.call(acoes, d.acao)) throw new Error('Pedido desconhecido');
     trava.waitLock(60000);
-    r = acoes[d.acao](abrirPasta(), d);
+    r = acoes[d.acao](abrirPasta(), d, trava);
     r.ok = true;
   } catch (erro) {
     r = { ok: false, erro: String(erro.message || erro) };
@@ -124,15 +124,30 @@ function vazia(p) {
   return true;
 }
 
-function listarDocumentos(pasta) {
-  return { documentos: documentosDoApp(pasta).map(function (x) { return { chave: x.info, id: x.arquivo.getId() }; }) };
+function listarDocumentos(pasta, d) {
+  var r = { documentos: documentosDoApp(pasta).map(function (x) { return { chave: x.info, id: x.arquivo.getId() }; }) };
+  if (d.copias) r.copias = listarCopias(pasta).copias; // poupa um pedido ao abrir o app
+  return r;
 }
 
 function gravarDocumento(pasta, d) {
   var raiz = pastaDocumentos(pasta);
-  var a = (d.pasta ? pastaDoImovel(raiz, d.pasta) : raiz).createFile(Utilities.newBlob(Utilities.base64Decode(d.b64), 'application/octet-stream', String(d.nome)));
-  a.setDescription('app-documento:' + d.documento);
+  criarDocumento(d.pasta ? pastaDoImovel(raiz, d.pasta) : raiz, d);
   return {};
+}
+
+/** Vários documentos num pedido só. As pastas são preparadas um pedido por vez; os arquivos sobem ao mesmo tempo. */
+function gravarLote(pasta, d, trava) {
+  var raiz = pastaDocumentos(pasta), pastas = {};
+  d.documentos.forEach(function (x) { if (x.pasta && !pastas[x.pasta]) pastas[x.pasta] = pastaDoImovel(raiz, x.pasta); });
+  trava.releaseLock();
+  d.documentos.forEach(function (x) { criarDocumento(x.pasta ? pastas[x.pasta] : raiz, x); });
+  return {};
+}
+
+function criarDocumento(onde, d) {
+  var a = onde.createFile(Utilities.newBlob(Utilities.base64Decode(d.b64), 'application/octet-stream', String(d.nome)));
+  a.setDescription('app-documento:' + d.documento);
 }
 
 /** Cópias dos dados. A descrição guarda imóveis|computador; nas versões antigas do código, o computador estava no nome. */

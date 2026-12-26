@@ -513,7 +513,7 @@ export function calcularIR(p, { valorVenda, corretagem = 0, saldoQuitado = 0, pa
  */
 export function simularFinanciamento({ valor, taxaAnual, meses, sistema = 'SAC', tr = 0, mip = 0, dfi = 0, valorImovel = 0, tarifa = 0, extra = 0 }) {
   valor = Number(valor); meses = Math.floor(Number(meses)); taxaAnual = Number(taxaAnual);
-  if (!(valor > 0) || !(meses > 0) || !(taxaAnual >= 0)) return null;
+  if (!(valor >= 0.01) || !(meses > 0) || !(taxaAnual >= 0)) return null;
   const i = Math.pow(1 + taxaAnual / 100, 1 / 12) - 1;
   let saldo = valor;
   let amortBase = valor / meses;

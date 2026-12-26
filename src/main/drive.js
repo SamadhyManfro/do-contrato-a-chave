@@ -8,8 +8,10 @@ const criarRegistro = require('./registro');
 const { nomeNoDrive } = require('./copias');
 
 const URL_OK = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/;
-const CODIGO = 5; // versão do drive.gs; aumentar nos dois quando as pessoas precisarem colar o código novo
+const CODIGO = 6; // versão do drive.gs; aumentar nos dois quando as pessoas precisarem colar o código novo
 const LIMITE = 35 * 1024 * 1024; // o Apps Script recebe até 50 MB por pedido, e o documento cresce 1/3 no envio
+const LOTE = 6 * 1024 * 1024, LOTE_DOCS = 10; // documentos pequenos vão juntos, num pedido só
+const PESO = 300 * 1024; // tempo fixo de cada documento ou pedido, em bytes, para a barra andar por igual
 const hoje = () => new Date().toLocaleDateString('sv'); // AAAA-MM-DD no horário local
 const vazio = (d) => !d?.imoveis?.length && !d?.remessas?.length;
 const tamanho = (arq) => { try { return fs.statSync(arq).size; } catch { return -1; } };
@@ -23,13 +25,29 @@ function idDaPasta(link) {
   return id;
 }
 
+/** Junta documentos pequenos até o tamanho de um lote. O código antigo do Google só aceita um por pedido. */
+function emLotes(docs, juntar) {
+  const lotes = []; let bytes = 0;
+  for (const d of docs) {
+    if (!juntar || !lotes.length || bytes + d.bytes > LOTE || lotes.at(-1).length >= LOTE_DOCS) { lotes.push([]); bytes = 0; }
+    lotes.at(-1).push(d); bytes += d.bytes;
+  }
+  return lotes;
+}
+/** Até `n` por vez. No primeiro erro não começa mais nenhum, mas espera os que já saíram, para não mandar nada em dobro. */
+async function emParalelo(lista, n, fn) {
+  const fila = [...lista]; let erro = null;
+  await Promise.all(Array.from({ length: n }, async () => { while (fila.length && !erro) try { await fn(fila.shift()); } catch (e) { erro ||= e; } }));
+  if (erro) throw erro;
+}
+
 /**
  * @param o.arquivo  onde guardar a conexão      @param o.cofre  { cifrar(texto) → base64, decifrar }
  * @param o.lista    (dados) → [{ chave, caminho, nome }] dos documentos
  */
 module.exports = function criarDrive({ arquivo, cofre, lista, aceitarLocal = false, limite = LIMITE }) {
   let fila = Promise.resolve();
-  const registro = criarRegistro(path.join(path.dirname(arquivo), 'registro.json'));
+  const registro = criarRegistro(path.join(path.dirname(arquivo), 'registro.json'), cofre);
   const emFila = (fn) => { const p = fila.then(fn); fila = p.catch(() => {}); return p; };
 
   const ler = () => { try { return JSON.parse(cofre.decifrar(fs.readFileSync(arquivo, 'utf8'))); } catch { return {}; } };
@@ -91,9 +109,10 @@ module.exports = function criarDrive({ arquivo, cofre, lista, aceitarLocal = fal
   const ehMinha = (x, c) => x.pc ? x.pc === c.pc : x.nome.endsWith(`-${c.pc}.json`);
   /**
    * Uma chamada só para a cópia dos dados e o registro. `resumo` é a tabela com a situação de cada imóvel.
+   * `progresso` recebe a parte já enviada, de 0 a 1.
    * `conferir` (só ao abrir o app, para não atrasar cada salvamento): olha se tudo ainda está na pasta e salva de novo o que a pessoa apagou lá.
    */
-  const enviar = (dados, forcar = false, resumo = null, conferir = false) => emFila(async () => {
+  const enviar = (dados, forcar = false, resumo = null, conferir = false, progresso = () => {}) => emFila(async () => {
     const c = ler();
     if (!c.url) return { ok: false, desconectado: true };
     if (vazio(dados) && !c.ultimoEnvio) return { ok: true, vazio: true }; // computador novo: primeiro restaurar, não enviar dados vazios
@@ -108,23 +127,32 @@ module.exports = function criarDrive({ arquivo, cofre, lista, aceitarLocal = fal
     const igual = !forcar && !((c.codigo || 1) >= 5 && aExcluir(dados).length) && !lotes.length && c.hash === hash && (!pastas || c.arrumado === arrumado) && cabem.every(d => enviados.has(d.chave));
     if (igual && !conferir) return { ok: true, igual: true };
     try {
-      let repostos = 0;
+      let repostos = 0, codigoLa = c.codigo || 1;
       if (forcar || conferir || !c.enviados) { // confere no Drive o que já está lá
-        const la = new Set((await pedir(c, 'documentos')).documentos.map(d => d.chave));
+        const r = await pedir(c, 'documentos', { copias: igual }), la = new Set(r.documentos.map(d => d.chave));
+        codigoLa = r.codigo || codigoLa;
         repostos = cabem.filter(d => enviados.has(d.chave) && !la.has(d.chave)).length;
         enviados = la;
-        const semDados = igual && !(await pedir(c, 'copias')).copias.some(x => ehMinha(x, c));
+        const semDados = igual && !(r.copias || (await pedir(c, 'copias')).copias).some(x => ehMinha(x, c));
         if (igual && !repostos && !semDados) return { ok: true, igual: true };
         if (semDados) repostos++;
       }
       // documentos primeiro: a cópia dos dados nunca cita um documento que ainda não subiu
-      for (const d of cabem) {
-        if (enviados.has(d.chave)) continue;
+      const faltam = cabem.filter(d => !enviados.has(d.chave)), total = faltam.reduce((s, d) => s + d.bytes + PESO, 2 * PESO);
+      let feito = 0;
+      progresso(0);
+      const montar = async (d) => {
         const l = pastas && lugares.find(x => x.chave === d.chave);
-        await pedir(c, 'documento', { documento: d.chave, ...(l ? { pasta: l.pasta, nome: l.nome } : { nome: nomeNoDrive(d.nome, d.chave.split('/')[1]) }), b64: fs.readFileSync(d.caminho).toString('base64') });
-        enviados.add(d.chave);
+        return { documento: d.chave, ...(l ? { pasta: l.pasta, nome: l.nome } : { nome: nomeNoDrive(d.nome, d.chave.split('/')[1]) }), b64: (await fs.promises.readFile(d.caminho)).toString('base64') };
+      };
+      const mandar = async (lote) => {
+        const docs = await Promise.all(lote.map(montar));
+        await (codigoLa >= 6 ? pedir(c, 'lote', { documentos: docs }) : pedir(c, 'documento', docs[0]));
+        for (const d of lote) { enviados.add(d.chave); feito += d.bytes + PESO; }
         anotar(c.sessao, { enviados: [...enviados] });
-      }
+        progresso(feito / total);
+      };
+      await emParalelo(emLotes(faltam, codigoLa >= 6), codigoLa >= 6 ? 3 : 2, mandar);
       const r = await pedir(c, 'dados', { dia: hoje(), pc: c.pc, imoveis: dados.imoveis?.length || 0, texto, registro: { lotes, resumo, quando: criarRegistro.serial() } });
       if (r.registro) registro.confirmar(lotes);
       if (r.codigo >= 3 && lugares.length && (forcar || c.arrumado !== arrumado)) {

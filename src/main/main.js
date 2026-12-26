@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Notification, nativeTheme, clipboard, safeStorage, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Notification, nativeTheme, clipboard, safeStorage, screen, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -19,6 +19,9 @@ const APP_NOME = 'Do Contrato à Chave';
 const pkg = require('../../package.json');
 const argumento = (nome) => process.argv.find(a => a.startsWith(`--${nome}=`))?.slice(nome.length + 3) || null;
 
+// Outro programa não pode controlar a janela do app por uma porta de depuração para ler os dados
+if (app.isPackaged && ['remote-debugging-port', 'remote-debugging-pipe'].some(x => app.commandLine.hasSwitch(x))) app.exit(1);
+
 // Modo "trocar arquivos" da pasta portátil: a versão nova, ainda numa pasta provisória, espera a antiga fechar,
 // troca os arquivos do programa e abre o app já atualizado. Não abre janela nem lê os dados.
 const PASTA_A_ATUALIZAR = app.isPackaged ? argumento('atualizar-pasta') : null;
@@ -32,6 +35,21 @@ if (PASTA_A_ATUALIZAR) {
     try { await atualizador.trocarPasta(path.dirname(process.execPath), PASTA_A_ATUALIZAR); }
     catch (e) { dialog.showErrorBox(APP_NOME, `Não foi possível atualizar: ${e.message}\n\nO app continua na versão anterior e seus dados não foram alterados.`); }
     atualizador.abrir(exe, [`--esperar=${process.pid}`]);
+    app.exit(0);
+  })();
+  return;
+}
+// Modo "dar o nome" do arquivo único: o Windows só deixa trocar o nome depois que o app fecha. Não abre janela nem lê os dados.
+const EXE_A_NOMEAR = app.isPackaged ? argumento('nomear') : null;
+if (EXE_A_NOMEAR) {
+  app.setPath('userData', path.join(os.tmpdir(), 'dcc-atualizador'));
+  (async () => {
+    const anterior = argumento('exe-anterior'), usado = anterior || EXE_A_NOMEAR;
+    atualizador.esperarFechar(Number(argumento('esperar')));
+    const exe = await atualizador.nomear(EXE_A_NOMEAR, anterior, argumento('versao-anterior'), anterior ? 40 : 10);
+    // quem usa "abrir com o Windows" continua abrindo o arquivo certo
+    if (!SMOKE_DIR && exe !== usado && app.getLoginItemSettings({ path: usado, args: [] }).openAtLogin) app.setLoginItemSettings({ path: exe, args: [], openAtLogin: true });
+    if (anterior) atualizador.abrir(exe, [`--esperar=${process.pid}`]);
     app.exit(0);
   })();
   return;
@@ -92,20 +110,44 @@ const lerMtime = () => { try { return fs.statSync(DATA_FILE).mtimeMs; } catch { 
 function carregar() {
   try {
     if (!fs.existsSync(DATA_FILE)) { const d = dadosVazios(); d.settings.pedirBackup = true; return d; } // primeira vez: a tela pergunta onde guardar as cópias
-    const d = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    const texto = lerInsistindo(DATA_FILE);
+    let d = lerDados(texto);
+    if (!d) { d = recuperarDados(texto); if (!semDados(d)) gravarDados(d); }
     anexos.semear(d);
-    if (anexos.organizar(d)) gravarDados(d); // documentos de versões anteriores passam a ter nome e pasta legíveis
+    try { if (anexos.organizar(d)) gravarDados(d); } catch { /* só arrumação: os dados estão bons e o próximo salvamento tenta de novo */ } // documentos de versões anteriores passam a ter nome e pasta legíveis
     mtimeConhecido = lerMtime();
     return comPadroes(d);
   } catch (e) {
-    dialog.showErrorBox('Erro ao abrir os dados', `${e.message}\n\nArquivo: ${DATA_FILE}\nVocê pode restaurar um backup na pasta "backups".`);
+    // sem conseguir ler, nunca abre vazio: o próximo salvamento apagaria o que está no arquivo
+    dialog.showErrorBox('Não foi possível abrir seus dados', `Outro programa pode estar usando o arquivo, ou ele ainda não foi baixado pela nuvem. Nada foi alterado. Espere um pouco e abra o app de novo.\n\nArquivo: ${DATA_FILE}\n${e.message}`);
+    app.exit(1);
     return dadosVazios();
   }
 }
+const esperar = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** Antivírus e programas de nuvem prendem o arquivo por instantes: tenta por até 2 segundos. */
+let tentativas = 10;
+function insistir(fn) { for (let i = 0; ; i++) try { return fn(); } catch (e) { if (i >= tentativas || !['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw e; esperar(200); } }
+const lerInsistindo = (arq) => insistir(() => fs.readFileSync(arq, 'utf8'));
+/** Dados lidos do texto, ou null se o arquivo estiver danificado. */
+function lerDados(texto) { try { const d = JSON.parse(texto.replace(/^\ufeff/, '')); return Array.isArray(d?.imoveis) ? d : null; } catch { return null; } }
+/** Arquivo danificado (falta de luz, disco): guarda como está e abre a cópia diária mais nova. */
+function recuperarDados(texto) {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  const guardado = path.join(BACKUP_DIR, `danificado-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`);
+  fs.writeFileSync(guardado, texto);
+  const boa = fs.readdirSync(BACKUP_DIR).filter(n => /^(dados|antes-de-restaurar)-.*\.json$/.test(n)).map(n => path.join(BACKUP_DIR, n))
+    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs).map(arq => ({ arq, d: lerDados(fs.readFileSync(arq, 'utf8')) })).find(x => x.d);
+  dialog.showErrorBox('O arquivo de dados estava danificado', boa
+    ? `O app abriu a cópia automática de ${fs.statSync(boa.arq).mtime.toLocaleString('pt-BR')}. Confira se falta alguma alteração feita depois disso.\n\nO arquivo danificado ficou guardado em:\n${guardado}`
+    : `Não há cópia automática neste computador. Na próxima tela, use "Restaurar uma cópia" se você tiver uma no Google Drive ou em outra pasta.\n\nO arquivo danificado ficou guardado em:\n${guardado}`);
+  return boa ? boa.d : { ...dadosVazios(), settings: { ...dadosVazios().settings, pedirBackup: true } };
+}
 
 function gravarDados(dados) {
-  fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(dados, null, 2), 'utf8');
-  fs.renameSync(DATA_FILE + '.tmp', DATA_FILE);
+  // só troca o arquivo depois que o novo está mesmo no disco: uma queda de luz não deixa os dados pela metade
+  insistir(() => { fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(dados, null, 2), { encoding: 'utf8', flush: true }); });
+  insistir(() => fs.renameSync(DATA_FILE + '.tmp', DATA_FILE));
 }
 let ultimoBackupDia = null;
 function salvar(dados, win = null) {
@@ -280,10 +322,9 @@ function criarJanela() {
       const clicar = setInterval(() => win.webContents.executeJavaScript(`(() => { const b = document.querySelector('.aviso-versao .atualizar:not([disabled])'); if (b) b.click(); return !!b; })()`).then(ok => ok && clearInterval(clicar)).catch(() => clearInterval(clicar)), 1000);
     } else setTimeout(() => app.quit(), TESTE_RELEASES ? 25000 : 500);
   });
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) shell.openExternal(url);
-    return { action: 'deny' };
-  });
+  // a janela só mostra a tela do próprio app: nenhuma outra página chega perto dos dados
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  for (const ev of ['will-navigate', 'will-redirect', 'will-frame-navigate']) win.webContents.on(ev, (e) => { if (e.url !== win.webContents.getURL()) e.preventDefault(); });
 }
 
 function rodarSmoke(win) {
@@ -514,7 +555,10 @@ function rodarSmoke(win) {
 ipcMain.handle('dados:carregar', () => carregar());
 ipcMain.handle('dados:salvar', (e, dados) => salvar(dados, BrowserWindow.fromWebContents(e.sender)));
 // usado ao fechar a janela, para não perder a última alteração
-ipcMain.on('dados:salvarSync', (_e, dados) => { try { salvar(dados); _e.returnValue = true; } catch { _e.returnValue = false; } });
+ipcMain.on('dados:salvarSync', (_e, dados) => { 
+  tentativas = 2; // a janela que está fechando espera só 1 segundo
+  try { salvar(dados); _e.returnValue = true; } catch { _e.returnValue = false; } finally { tentativas = 10; }
+});
 ipcMain.handle('dados:info', () => ({ arquivo: DATA_FILE, portatil: PORTATIL, modoPasta: MODO_PASTA, pastaDados: path.basename(DATA_DIR), dadosFora: PORTATIL && path.dirname(DATA_DIR) !== PASTA_PROGRAMA ? DATA_DIR : null, versao: pkg.version, repositorio: repositorioGitHub(), sistema: `Windows ${os.release()}` }));
 
 // ---------- comentários: abrem uma Issue já preenchida no repositório do GitHub ----------
@@ -582,7 +626,8 @@ ipcMain.handle('app:atualizar', async (e) => {
       args.push(`--atualizar-pasta=${PASTA_APP}`);
     } else {
       exe = await atualizador.baixar(arq, path.join(PORTATIL_DIR, arq.nome), progresso);
-      args.push(`--atualizado-de=${process.env.PORTABLE_EXECUTABLE_FILE}`);
+      args.push(`--nomear=${exe}`, `--exe-anterior=${process.env.PORTABLE_EXECUTABLE_FILE}`, `--versao-anterior=${app.getVersion()}`);
+      exe = process.execPath; // a cópia já descompactada deste app faz a troca e abre a versão nova
     }
     if (win.isDestroyed()) return false; // o app foi fechado durante o download
     avisar('Abrindo a versão nova…');
@@ -590,6 +635,7 @@ ipcMain.handle('app:atualizar', async (e) => {
       fs.mkdirSync(BACKUP_DIR, { recursive: true });
       fs.copyFileSync(DATA_FILE, path.join(BACKUP_DIR, `antes-da-${arq.versao}.json`));
     }
+    trocando = true;
     app.once('quit', () => atualizador.abrir(exe, args));
     win.webContents.send('atualizacao:progresso', { texto: 'Abrindo a versão nova…', pct: null, fechando: true });
     win.close(); // fecha pelo caminho normal, que salva a última alteração
@@ -598,6 +644,12 @@ ipcMain.handle('app:atualizar', async (e) => {
     if (!win.isDestroyed()) win.setProgressBar(-1);
     throw erro;
   } finally { atualizando = false; }
+});
+// aberto com o nome do download: ao fechar, o arquivo ganha o nome definitivo
+let trocando = false;
+app.on('quit', () => {
+  const exe = process.env.PORTABLE_EXECUTABLE_FILE;
+  if (!trocando && PORTATIL_DIR && atualizador.precisaNomear(exe)) atualizador.abrir(process.execPath, [`--esperar=${process.pid}`, `--nomear=${exe}`]);
 });
 /** Depois de abrir: guarda o .exe antigo, passa o "abrir com o Windows" para o novo e apaga sobras de download. */
 async function concluirAtualizacao() {
@@ -622,13 +674,19 @@ ipcMain.handle('comentario:abrir', async (_e, url) => {
   await shell.openExternal(url);
 });
 // ---------- restaurar uma cópia ----------
+/** A pasta de backup é escolha deste computador: um arquivo recebido de outra pessoa não pode apontar para a pasta dela. */
+function dadosDeFora(d) {
+  const dados = comPadroes(d), minha = lerJson(DATA_FILE)?.settings?.backupNuvem;
+  if (minha) dados.settings.backupNuvem = minha; else delete dados.settings.backupNuvem;
+  return dados;
+}
 /** O que estava aqui fica guardado em "backups" antes da troca. */
 function trocarDados(r) {
   if (fs.existsSync(DATA_FILE)) {
     fs.mkdirSync(BACKUP_DIR, { recursive: true });
     fs.copyFileSync(DATA_FILE, path.join(BACKUP_DIR, `antes-de-restaurar-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`));
   }
-  const dados = comPadroes(r.dados);
+  const dados = dadosDeFora(r.dados);
   anexos.organizar(dados);
   drive.avisarTroca('Dados restaurados de uma cópia', dados);
   return { ...r, dados };
@@ -660,7 +718,7 @@ ipcMain.handle('drive:copiarCodigo', (_e, link) => {
 ipcMain.handle('drive:abrirAppsScript', async () => { if (!SMOKE_DIR) await shell.openExternal('https://script.google.com/home/projects/create'); });
 ipcMain.handle('drive:conectar', (_e, url) => drive.conectar(url));
 ipcMain.handle('drive:desconectar', () => drive.desconectar());
-ipcMain.handle('drive:enviar', (_e, dados, forcar, resumo, conferir) => { anexos.organizar(dados); return drive.enviar(dados, !!forcar, resumo, !!conferir); });
+ipcMain.handle('drive:enviar', (e, dados, forcar, resumo, conferir) => { anexos.organizar(dados); return drive.enviar(dados, !!forcar, resumo, !!conferir, (p) => { if (!e.sender.isDestroyed()) e.sender.send('drive:progresso', p); }); });
 ipcMain.handle('drive:abrirRegistro', async () => { const { registro } = drive.status(); if (registro && !SMOKE_DIR) await shell.openExternal(registro); });
 // a tela pergunta antes de fechar com um envio em andamento e chama isto depois da escolha
 ipcMain.handle('app:fechar', (e) => BrowserWindow.fromWebContents(e.sender)?.close());
@@ -718,7 +776,7 @@ ipcMain.handle('dados:importar', async (e) => {
   // backup exportado: pasta "<arquivo>-anexos"; backup da nuvem: pasta "anexos" ao lado
   const origem = [pastaAnexosDoBackup(filePaths[0]), path.join(path.dirname(filePaths[0]), 'anexos')].find(p => fs.existsSync(p));
   if (origem) copias.trazer(d, copias.listarArquivos(origem));
-  const dados = comPadroes(d);
+  const dados = dadosDeFora(d);
   anexos.organizar(dados);
   drive.avisarTroca('Backup importado', dados);
   return dados;
@@ -806,6 +864,7 @@ app.whenReady().then(() => {
     { label: 'Editar', submenu: [{ role: 'undo', label: 'Desfazer' }, { role: 'redo', label: 'Refazer' }, { type: 'separator' }, { role: 'cut', label: 'Recortar' }, { role: 'copy', label: 'Copiar' }, { role: 'paste', label: 'Colar' }, { role: 'selectAll', label: 'Selecionar tudo' }] },
     { label: 'Exibir', submenu: [{ role: 'reload', label: 'Recarregar' }, { role: 'toggleDevTools', label: 'Ferramentas do desenvolvedor' }, { type: 'separator' }, { role: 'resetZoom', label: 'Tamanho normal' }, { role: 'zoomIn', label: 'Aumentar' }, { role: 'zoomOut', label: 'Diminuir' }] },
   ]));
+  session.defaultSession.setPermissionRequestHandler((_w, _p, responder) => responder(false)); // câmera, localização…: o app não usa
   criarJanela();
   if (PORTATIL) concluirAtualizacao();
 });

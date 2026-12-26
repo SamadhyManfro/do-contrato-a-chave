@@ -8,7 +8,7 @@ Na página [Releases](https://github.com/SamadhyManfro/do-contrato-a-chave/relea
 | Versão | Arquivo | Abertura |
 |---|---|---|
 | **Pasta portátil (recomendada)** | `DoContratoAChave-<versão>-pasta-portatil.zip` | menos de 1 segundo |
-| Arquivo único | `DoContratoAChave-<versão>-portatil.exe` | cerca de 10 segundos na primeira vez de cada versão; depois, menos de 1 segundo |
+| Arquivo único | `DoContratoAChave-<versão>-portatil.exe` (depois do primeiro uso, vira `Do Contrato A Chave - Portatil.exe`) | cerca de 10 segundos na primeira vez de cada versão; depois, menos de 1 segundo |
 
 **Pasta portátil:** descompacte o .zip numa pasta (pode ser dentro do Google Drive) e abra `Do Contrato à Chave.exe`. Os dados ficam em `Do Contrato a Chave - dados`, dentro da mesma pasta. Para atualizar, descompacte a versão nova por cima, sem apagar a pasta de dados.
 
