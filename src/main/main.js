@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Notification, nativeTheme, clipboard, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Notification, nativeTheme, clipboard, safeStorage, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -226,10 +226,28 @@ function migrarDadosLocais() {
   }
 }
 
+/**
+ * Tamanho em que o app sempre abre, conforme a área livre da tela (sem a barra de tarefas):
+ * tela pequena → maximizado; média → 1504×925, onde tudo cabe arrumado; muito grande → cresce junto com a tela.
+ */
+function tamanhoJanela(area) {
+  const lado = (padrao, parte, livre) => Math.min(Math.max(padrao, Math.round(livre * parte)), livre);
+  const width = lado(1504, 0.5875, area.width), height = lado(925, 0.676, area.height);
+  return {
+    maximizar: width >= area.width * 0.95 && height >= area.height * 0.95,
+    janela: {
+      width, height, x: area.x + Math.round((area.width - width) / 2), y: area.y + Math.round((area.height - height) / 2),
+      minWidth: Math.min(1000, area.width), minHeight: Math.min(640, area.height),
+    },
+  };
+}
+
 function criarJanela() {
   nativeTheme.themeSource = TEMAS[temaSalvo()] || 'system'; // antes da janela, para não piscar branco no modo escuro
+  // na tela em que a pessoa está usando o mouse, para quem tem mais de um monitor
+  const tamanho = tamanhoJanela(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea);
   const win = new BrowserWindow({
-    width: 1360, height: 860, minWidth: 1000, minHeight: 640,
+    ...tamanho.janela,
     title: APP_NOME,
     icon: path.join(__dirname, '..', 'renderer', 'icon.png'),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0e1318' : '#f5f7fa',
@@ -238,6 +256,7 @@ function criarJanela() {
       contextIsolation: true, nodeIntegration: false, sandbox: true,
     },
   });
+  if (tamanho.maximizar) win.maximize();
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   if (SMOKE_DIR && !process.env.MEDIR_INICIO) rodarSmoke(win);
   // medição do tempo de abertura: MEDIR_INICIO=<arquivo> anota quando a tela terminou de carregar e fecha o app

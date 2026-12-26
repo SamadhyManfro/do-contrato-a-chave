@@ -196,7 +196,7 @@ function segmented(options, atual, onpick) {
   return h('div', { class: 'segmented' }, options.map(([v, l]) => h('button', { class: v === atual ? 'on' : '', onclick: () => onpick(v) }, l)));
 }
 function tile(label, value, foot, cls = '') {
-  return h('div', { class: 'tile ' + cls }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), foot ? h('div', { class: 'foot' }, foot) : null);
+  return h('div', { class: 'tile ' + cls }, h('div', { class: 'label' }, label), h('div', { class: 'value' + (String(value).length > 13 ? ' longo' : '') }, value), foot ? h('div', { class: 'foot' }, foot) : null);
 }
 function badge(status) {
   const nomes = { pago: 'Pago', prevista: 'Prevista', estimada: 'Estimada', atrasada: 'Em aberto', transferida: 'Transferida' };
