@@ -103,9 +103,20 @@ module.exports = function criarAnexos(dir) {
   const limparVazia = (pasta) => { if (path.dirname(pasta) === path.normalize(dir)) try { fs.rmdirSync(pasta); } catch { /* tem outros arquivos: fica */ } };
   function esquecer(imovelId, arquivo) { const l = locais.get(`${imovelId}/${arquivo}`); locais.delete(`${imovelId}/${arquivo}`); if (l) limparVazia(path.dirname(noDisco(l.local))); }
 
+  /** Onde o documento está e o conteúdo dele, para achar a cópia no backup depois que o original for excluído. */
+  function marca(imovelId, arquivo) {
+    const l = locais.get(`${imovelId}/${arquivo}`); if (!l) return null;
+    try { return { local: l.local, hash: l.hash || hashDe(caminho(imovelId, arquivo)) }; } catch { return null; }
+  }
+  /** Cópias, na pasta de backup, dos documentos excluídos no app. Só entra o arquivo com o mesmo nome e o mesmo conteúdo. */
+  function noBackup(destino, excluidos, dados) {
+    const usados = new Set(lista(dados).map(d => d.local?.toLowerCase()));
+    return excluidos.filter(x => !usados.has(x.local.toLowerCase())).map(x => [path.join(destino, ...x.local.split('/')), x.hash]).filter(([p, h]) => { try { return existe(p) && hashDe(p) === h; } catch { return false; } }).map(([p]) => p);
+  }
+
   const lista = (dados) => validos(dados).flatMap(([p, docs]) => docs.map(a => ({ chave: chave(p, a), arquivo: a.arquivo, caminho: caminho(p.id, a.arquivo), nome: String(a.nome || a.arquivo), local: localValido(a.local, a.arquivo) ? a.local : null, tamanho: a.tamanho, hash: a.hash })));
 
-  /** Mesma organização numa pasta de backup: copia o que falta e renomeia o que já estava lá. Nada é apagado. */
+  /** Mesma organização numa pasta de backup: copia o que falta e renomeia o que já estava lá. Quem apaga é só noBackup(). */
   function copiarPara(destino, dados, lerAnterior = () => null) {
     let anterior;
     const igual = (p, d) => {
@@ -132,6 +143,6 @@ module.exports = function criarAnexos(dir) {
     }
   }
 
-  return { porCodigo, caminho, semear, organizar, esquecer, lista, copiarPara };
+  return { porCodigo, caminho, semear, organizar, esquecer, lista, copiarPara, marca, noBackup };
 };
 Object.assign(module.exports, { EXTENSOES, nomeSeguro, hashDe });

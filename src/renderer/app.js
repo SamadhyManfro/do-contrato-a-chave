@@ -697,7 +697,7 @@ function abaDocumentos(p) {
         h('td', { class: 'muted' }, par[a.parcelaId] ? `${E.TIPOS_PARCELA[par[a.parcelaId].tipo]} ${E.fmtMes(par[a.parcelaId].vencimento)}` : ''),
         h('td', null, fmtData(a.data)),
         h('td', { class: 'num muted' }, `${num(Math.max(1, a.tamanho / 1024), 0)} KB`),
-        h('td', { class: 'num' }, h('button', { class: 'btn sm ghost danger', title: 'Remover', onclick: () => confirmar(`Remover "${a.nome}"? A cópia guardada pelo app vai para a Lixeira.`, () => remover(a), 'Remover') }, '✕')))))))
+        h('td', { class: 'num' }, h('button', { class: 'btn sm ghost danger', title: 'Remover', onclick: () => confirmar(`Remover "${a.nome}"? A cópia do app vai para a Lixeira, e o documento também sai da pasta de backup e do Google Drive.`, () => remover(a), 'Remover') }, '✕')))))))
       : h('div', { class: 'card empty' }, h('p', null, 'Nenhum documento anexado.')),
   ];
 }
@@ -1303,8 +1303,8 @@ function abaContrato(p) {
       h('h2', null, 'Anotações'),
       h('textarea', { rows: 4, onchange: (e) => { p.notas = e.target.value; commit({ rerender: false }); } }, p.notas || '')),
     h('div', { class: 'actions' },
-      h('button', { class: 'btn danger', onclick: () => confirmar(`Excluir "${p.nome}" e todas as parcelas? Esta ação não pode ser desfeita (existe backup diário automático).`, () => {
-        for (const a of p.anexos || []) window.api.removerAnexo(p.id, a.arquivo).catch(() => {}); // vão para a Lixeira
+      h('button', { class: 'btn danger', onclick: () => confirmar(`Excluir "${p.nome}" e todas as parcelas? Os documentos também saem da pasta de backup e do Google Drive. Os dados ainda podem ser recuperados pelas cópias diárias da pasta "backups".`, async () => {
+        await Promise.all((p.anexos || []).map(a => window.api.removerAnexo(p.id, a.arquivo).catch(() => {}))); // vão para a Lixeira
         state.data.imoveis = state.data.imoveis.filter(x => x.id !== p.id); commit({ rerender: false }); go('painel');
       }) }, 'Excluir imóvel')),
   ];
@@ -1389,27 +1389,28 @@ function viewIndices() {
 }
 
 // ================= SALVAMENTO E GOOGLE DRIVE =================
-const gd = { status: null, enviando: false, pendente: false, timer: null };
+const gd = { status: null, enviando: false, conferindo: false, pendente: false, timer: null };
 /** Há alteração que ainda não chegou ao Google Drive? */
-const envioPendente = () => !!gd.status?.conectado && (sv.fase === 'salvando' || !!gd.timer || gd.enviando);
+const envioPendente = () => !!gd.status?.conectado && (sv.fase === 'salvando' || !!gd.timer || gd.pendente || (gd.enviando && !gd.conferindo));
 function agendarDrive() {
   if (!gd.status?.conectado) return;
   clearTimeout(gd.timer);
   gd.timer = setTimeout(() => enviarDrive(), 5000); // junta as edições seguidas num envio só
 }
 /** Manda tudo de uma vez: documentos novos, dados, resumo e histórico. */
-async function enviarDrive({ forcar = false } = {}) {
+async function enviarDrive({ forcar = false, conferir = false } = {}) {
   if (!gd.status?.conectado) return null;
   clearTimeout(gd.timer); gd.timer = null;
   if (gd.enviando) { gd.pendente = true; return null; }
-  gd.enviando = true; pintarSalvo();
+  gd.enviando = true; gd.conferindo = conferir; pintarSalvo();
   const antes = gd.status;
   let r;
-  try { r = await window.api.drive.enviar(state.data, forcar, montarResumo(state.data, ctx())); } catch (e) { r = { ok: false, erro: msgErro(e) }; }
+  try { r = await window.api.drive.enviar(state.data, forcar, montarResumo(state.data, ctx()), conferir); } catch (e) { r = { ok: false, erro: msgErro(e) }; }
   gd.status = await window.api.drive.status();
-  gd.enviando = false;
+  gd.enviando = gd.conferindo = false;
   if (gd.pendente) { gd.pendente = false; agendarDrive(); }
   pintarSalvo();
+  if (r.repostos) toast(r.repostos === 1 ? '1 arquivo que faltava no Google Drive foi salvo de novo' : `${r.repostos} arquivos que faltavam no Google Drive foram salvos de novo`);
   if (!r.ok && r.erro && (forcar || r.erro !== antes.ultimoErro)) toast('Google Drive: ' + r.erro);
   if (gd.status.codigoAntigo !== antes.codigoAntigo || gd.status.registro !== antes.registro || gd.status.registroErro !== antes.registroErro) { if (state.view.tipo === 'config') agendarRender(); }
   return r;
@@ -1421,7 +1422,7 @@ function horaDe(iso) {
 function textoDrive() {
   const s = gd.status;
   if (!s?.conectado) return 'Nenhuma pasta conectada.';
-  if (gd.enviando) return 'Salvando no Google Drive…';
+  if (gd.enviando) return gd.conferindo ? 'Conferindo os arquivos no Google Drive…' : 'Salvando no Google Drive…';
   if (s.ultimoErro) return `O último envio falhou: ${s.ultimoErro}. Seus dados estão salvos neste computador. O app tenta de novo na próxima alteração e ao abrir.`;
   const fora = s.grandes.length ? ` Ficou de fora, por passar de 35 MB: ${s.grandes.join(', ')}.` : '';
   const reg = s.registroErro && !s.codigoAntigo ? ` A cópia foi salva, mas a planilha de registro não: ${s.registroErro}.` : '';
@@ -1530,11 +1531,11 @@ function cardDrive() {
   const s = gd.status;
   return h('div', { class: 'card' },
     h('h2', null, 'Google Drive'),
-    h('p', { class: 'hint' }, 'O app salva sozinho a cada alteração: alguns segundos depois, os dados e os documentos novos vão para a pasta que você escolher. Os documentos ficam com o nome original, numa pasta para cada imóvel. Seus dados continuam também neste computador.'),
+    h('p', { class: 'hint' }, 'O app salva sozinho a cada alteração: alguns segundos depois, os dados e os documentos novos vão para a pasta que você escolher. Os documentos ficam com o nome original, numa pasta para cada imóvel. Para apagar um documento, exclua no app: ele sai também do Drive. O que for apagado só no Drive é salvo de novo quando o app abre. Seus dados continuam também neste computador.'),
     h('ul', { class: 'small muted passos' },
       h('li', null, h('b', null, 'Um arquivo só: '), 'o app atualiza sempre o mesmo arquivo de dados. Para voltar a uma versão anterior, no Google Drive, clique com o botão direito no arquivo e abra o histórico de versões (o Google guarda por cerca de 30 dias).'),
       h('li', null, h('b', null, 'Registro: '), 'a pasta também tem uma planilha do Google com o resumo de cada imóvel e o histórico do que mudou. Ela é só para consulta: o que for escrito nela não volta para o app.')),
-    s?.conectado && (s.codigoAntigo || s.registroErro) ? h('div', { class: 'note' }, h('b', null, s.codigoAntigo ? 'Atualize o código do Google para o app usar um arquivo de dados só, em vez de um por dia. ' : 'A planilha de registro precisa de atenção. '), 'A cópia dos dados continua funcionando.',
+    s?.conectado && (s.codigoAntigo || s.registroErro) ? h('div', { class: 'note' }, h('b', null, s.codigoAntigo ? 'Atualize o código do Google para o app usar um arquivo de dados só e apagar do Drive os documentos que você excluir aqui. ' : 'A planilha de registro precisa de atenção. '), 'A cópia dos dados continua funcionando.',
       h('ol', { class: 'passos' },
         h('li', null, h('button', { class: 'btn sm', onclick: () => window.api.drive.copiarCodigo().then(() => toast('Código copiado')).catch(e => toast(msgErro(e))) }, 'Copiar código novo')),
         h('li', null, 'Em ', h('b', null, 'script.google.com'), ', abra o projeto que você criou para o app, apague tudo, cole o código e salve (Ctrl+S).'),
@@ -1788,8 +1789,9 @@ function render() {
   render();
   gd.status = await window.api.drive.status(); pintarSalvo();
   if (state.data.settings.pedirBackup) render();
+  enviarDrive({ conferir: true }); // manda o que ficou pendente quando o app foi fechado e, só aqui, confere se tudo ainda está no Drive
   await atualizarIndices();
-  enviarDrive(); // manda o que ficou pendente quando o app foi fechado (se nada mudou, não envia)
+  enviarDrive(); // o resumo usa os índices (se nada mudou, não envia)
   verificarNotificacao();
   verificarAtualizacao();
   let horas = 0;

@@ -10,7 +10,8 @@ Section
   StrCpy $R2 "$R1\${VERSION}-${DCC_COMPILADO}"
 
   ${IfNot} ${FileExists} "$R2\pronto.txt"
-    Banner::show /NOUNLOAD "Preparando o Do Contrato à Chave (só na primeira vez)..."
+    ; a janela tem tamanho fixo: cabem uns 35 caracteres
+    Banner::show /NOUNLOAD "Preparando a primeira abertura..."
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
     SetCompress off

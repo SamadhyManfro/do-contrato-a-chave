@@ -37,6 +37,15 @@ test('anexos: nome original na pasta do imóvel, acompanhando mudanças de nome'
   assert.throws(() => D.porCodigo('abc', 'a.exe'), /não permitido/); assert.ok(fs.existsSync(path.join(raiz, 'segredo.pdf')));
 });
 
+test('backup: documento excluído no app é achado no backup pelo nome e pelo conteúdo', (t) => {
+  const { raiz, dir, por } = montar(t), A = criarAnexos(dir), bk = path.join(raiz, 'bk/anexos');
+  por('anexos/abc1/' + U(1), 'um'); por('anexos/abc1/' + U(2), 'dois'); const d = { imoveis: [{ id: 'abc1', nome: 'Vila', anexos: [doc(1, 'contrato.pdf', 'um'), doc(2, 'boleto.pdf', 'dois')] }] };
+  A.semear(d); A.organizar(d); A.copiarPara(bk, d); const m = A.marca('abc1', U(1)); assert.equal(m.local, 'Vila/contrato.pdf'); assert.equal(A.marca('abc1', U(9)), null);
+  assert.deepEqual(A.noBackup(bk, [m], d), []); // ainda está em uso
+  d.imoveis[0].anexos.shift(); assert.deepEqual(A.noBackup(bk, [m], d), [path.join(bk, 'Vila', 'contrato.pdf')]);
+  por('bk/anexos/Vila/contrato.pdf', 'outro conteúdo'); assert.deepEqual(A.noBackup(bk, [m], d), []); // mesmo nome, mas é outro documento
+});
+
 test('backup: renomeia o que já estava lá, e uma cópia antiga ainda restaura tudo', (t) => {
   const { raiz, dir, por, ver } = montar(t), A = criarAnexos(dir);
   por('anexos/abc1/' + U(1), 'um'); por('bk/anexos/abc1/' + U(1), 'um');

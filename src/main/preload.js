@@ -19,7 +19,7 @@ contextBridge.exposeInMainWorld('api', {
     abrirAppsScript: () => ipcRenderer.invoke('drive:abrirAppsScript'),
     conectar: (url) => ipcRenderer.invoke('drive:conectar', url),
     desconectar: () => ipcRenderer.invoke('drive:desconectar'),
-    enviar: (dados, forcar, resumo) => ipcRenderer.invoke('drive:enviar', dados, forcar, resumo),
+    enviar: (dados, forcar, resumo, conferir) => ipcRenderer.invoke('drive:enviar', dados, forcar, resumo, conferir),
     abrirRegistro: () => ipcRenderer.invoke('drive:abrirRegistro'),
     copias: () => ipcRenderer.invoke('drive:copias'),
     restaurar: (id) => ipcRenderer.invoke('drive:restaurar', id),

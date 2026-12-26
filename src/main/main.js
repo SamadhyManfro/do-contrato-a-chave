@@ -149,6 +149,18 @@ const ehBackup = (n) => n.endsWith('.json') && PREFIXOS_LIDOS.some(p => n.starts
 const semDados = (d) => !d?.imoveis?.length && !d?.remessas?.length;
 const lerJson = (arq) => { try { return JSON.parse(fs.readFileSync(arq, 'utf8')); } catch { return null; } };
 const backupsDeHoje = new Map(); // arquivo → último texto gravado nesta sessão
+// documentos excluídos no app que ainda precisam sair da pasta de backup (ela pode ser um pen drive desligado)
+const EXCLUIDOS_FILE = path.join(PASTA_LOCAL, 'excluidos-do-backup.json');
+function anotarExcluidos(l) { if (l.length || fs.existsSync(EXCLUIDOS_FILE)) { fs.mkdirSync(PASTA_LOCAL, { recursive: true }); fs.writeFileSync(EXCLUIDOS_FILE, JSON.stringify(l)); } }
+function tirarExcluidos(pasta, dados) {
+  const lista = lerJson(EXCLUIDOS_FILE) || [], minhas = lista.filter(x => x.pasta === pasta);
+  if (!minhas.length) return;
+  for (const alvo of anexos.noBackup(path.join(pasta, 'anexos'), minhas, dados)) {
+    // Lixeira do Windows; em pen drive ou pasta de rede, que podem não ter lixeira, apaga
+    shell.trashItem(alvo).catch(() => fs.promises.rm(alvo)).then(() => fs.promises.rmdir(path.dirname(alvo))).catch(() => { /* a pasta do imóvel ainda tem arquivos */ });
+  }
+  anotarExcluidos(lista.filter(x => x.pasta !== pasta));
+}
 /** Atualiza a cópia de hoje. A de cada dia anterior fica guardada como estava. */
 function backupNuvem(dados, { pasta, manter = 30 }) {
   if (!fs.existsSync(pasta)) throw new Error(`Pasta não encontrada: ${pasta}. O Google Drive está aberto?`);
@@ -160,6 +172,7 @@ function backupNuvem(dados, { pasta, manter = 30 }) {
     const ids = new Set(dados.imoveis.map(p => p.id));
     if (lerJson(alvo)?.imoveis?.some(p => !ids.has(p.id))) fs.copyFileSync(alvo, alvo.replace(/\.json$/, `-anterior-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.json`));
   }
+  tirarExcluidos(pasta, dados);
   anexos.copiarPara(path.join(pasta, 'anexos'), dados, () => { const n = fs.readdirSync(pasta).filter(ehBackup).sort().at(-1); return n && lerJson(path.join(pasta, n)); });
   if (backupsDeHoje.get(alvo) === texto && fs.existsSync(alvo)) return alvo;
   const tmp = alvo + '.tmp';
@@ -440,7 +453,10 @@ function rodarSmoke(win) {
         await set('Construtora', 'Construtora Editada'); await wait(120); const i1 = await ind(); await wait(7500); log.push(`DRIVE status: ${i1} > ${await ind()}`); await shot('33-status');
         // computador formatado: app vazio, botão na tela inicial, cópia numa pasta
         await clicar('Exemplo'); await clicar('Contrato', '.tab'); await wait(200);
-        await clicar('Excluir imóvel'); await wait(200); await clicar('Excluir', 'dialog .btn.primary'); await wait(800);
+        const copia = path.join(SMOKE_DIR, 'nuvem', 'anexos'), intacta = path.join(SMOKE_DIR, 'nuvem-intacta'); fs.cpSync(copia, intacta, { recursive: true });
+        await clicar('Excluir imóvel'); await wait(200); await clicar('Excluir', 'dialog .btn.primary'); await wait(2500);
+        log.push('EXCLUIR IMÓVEL: arquivos no backup=' + fs.readdirSync(copia, { recursive: true }).length);
+        fs.cpSync(intacta, copia, { recursive: true }); // num computador formatado, o backup está inteiro
         fs.rmSync(ANEXOS_DIR, { recursive: true, force: true });
         await clicar('Painel'); await wait(200); await shot('37-inicio-vazio');
         await clicar('Restaurar uma cópia'); await wait(300); await shot('38-restaurar-origem');
@@ -644,7 +660,7 @@ ipcMain.handle('drive:copiarCodigo', (_e, link) => {
 ipcMain.handle('drive:abrirAppsScript', async () => { if (!SMOKE_DIR) await shell.openExternal('https://script.google.com/home/projects/create'); });
 ipcMain.handle('drive:conectar', (_e, url) => drive.conectar(url));
 ipcMain.handle('drive:desconectar', () => drive.desconectar());
-ipcMain.handle('drive:enviar', (_e, dados, forcar, resumo) => { anexos.organizar(dados); return drive.enviar(dados, !!forcar, resumo); });
+ipcMain.handle('drive:enviar', (_e, dados, forcar, resumo, conferir) => { anexos.organizar(dados); return drive.enviar(dados, !!forcar, resumo, !!conferir); });
 ipcMain.handle('drive:abrirRegistro', async () => { const { registro } = drive.status(); if (registro && !SMOKE_DIR) await shell.openExternal(registro); });
 // a tela pergunta antes de fechar com um envio em andamento e chama isto depois da escolha
 ipcMain.handle('app:fechar', (e) => BrowserWindow.fromWebContents(e.sender)?.close());
@@ -748,8 +764,10 @@ ipcMain.handle('anexos:abrir', async (_e, imovelId, arquivo) => {
   if (erro) throw new Error(erro);
 });
 ipcMain.handle('anexos:remover', async (_e, imovelId, arquivo) => {
-  const alvo = anexos.caminho(imovelId, arquivo);
+  const alvo = anexos.caminho(imovelId, arquivo), marca = anexos.marca(imovelId, arquivo), pasta = lerJson(DATA_FILE)?.settings?.backupNuvem?.pasta;
   if (fs.existsSync(alvo)) await shell.trashItem(alvo); // vai para a Lixeira do Windows
+  if (marca && pasta) anotarExcluidos([...(lerJson(EXCLUIDOS_FILE) || []), { pasta, ...marca }]);
+  drive.excluir(`${imovelId}/${arquivo}`);
   anexos.esquecer(imovelId, arquivo);
 });
 

@@ -90,6 +90,43 @@ test('drive: um arquivo só, sempre o mesmo, e os antigos (um por dia) vão para
   const copias = await A.d.copias(), minha = copias.find(c => c.estePC); assert.equal(copias.length, 2); assert.equal((await A.d.restaurar(minha.id)).dados.imoveis[0].nome, 'novo 3');
 });
 
+test('drive: o que for apagado no Drive é salvo de novo ao abrir o app', async (t) => {
+  const { g, pc } = await montar(t), A = pc('a'), dois = dados('Apto', [{ arquivo: 'a1.pdf', nome: 'Contrato.pdf' }, { arquivo: 'a2.pdf', nome: 'Boleto.pdf' }]);
+  A.por('abc/a1.pdf', 'um'); A.por('abc/a2.pdf', 'dois'); await A.ligar(); await A.d.enviar(dois);
+  const doc = (n) => g.vivos('documento').find(a => a.nome.startsWith(n) && !g.itens.get(a.pai).lixo), conferir = () => A.d.enviar(dois, false, null, true);
+  // está tudo lá: só olha, não grava nada; sem pedir a conferência, nem olha
+  g.pedidos.length = 0; assert.deepEqual(await conferir(), { ok: true, igual: true }); assert.deepEqual(g.pedidos, ['documentos', 'copias']);
+  await A.d.enviar(dois); assert.equal(g.pedidos.length, 2);
+  // ao salvar, vai só a alteração, sem consultar a lista de arquivos
+  dois.imoveis[0].nome = 'Outro'; g.pedidos.length = 0; await A.d.enviar(dois); assert.ok(!g.pedidos.includes('documentos') && !g.pedidos.includes('copias'));
+  // documento na lixeira, documento apagado de vez, arquivo de dados e a pasta inteira
+  doc('Contrato').lixo = true; assert.equal((await conferir()).repostos, 1); assert.equal(doc('Contrato').conteudo.toString(), 'um'); assert.equal(g.vivos('documento').length, 2);
+  g.itens.delete(doc('Boleto').id); assert.equal((await conferir()).repostos, 1); assert.equal(doc('Boleto').conteudo.toString(), 'dois');
+  g.vivos('dados')[0].lixo = true; assert.equal((await conferir()).repostos, 1); assert.equal(g.vivos('dados').length, 1);
+  const raiz = g.itens.get(doc('Boleto').pai); raiz.lixo = true; assert.equal((await conferir()).repostos, 2); assert.notEqual(doc('Boleto').pai, raiz.id);
+  // apagado no Drive e, junto, uma alteração no app
+  doc('Contrato').lixo = true; dois.imoveis[0].nome = 'Novo'; assert.equal((await conferir()).repostos, 1);
+  // sem internet, uma simples conferência não vira erro; pasta apagada, sim
+  g.falharDepois = 'documentos'; assert.equal((await conferir()).ok, true); assert.equal(A.d.status().ultimoErro, null);
+  g.itens.get('pasta-da-pessoa').lixo = true; assert.match((await conferir()).erro, /não foi encontrada/);
+});
+
+test('drive: documento excluído no app sai do Drive, e só ele', async (t) => {
+  const { g, pc, usar } = await montar(t), A = pc('a'), doc = (n) => ({ arquivo: `a${n}.pdf`, nome: `Doc ${n}.pdf` });
+  A.por('abc/a1.pdf', 'um'); A.por('abc/a2.pdf', 'dois'); A.d.excluir('abc/a1.pdf'); // sem conexão, não faz nada
+  g.trocarCodigo = (c) => c.replace('var CODIGO = 5', 'var CODIGO = 4').replace(', apagar: apagar', '');
+  await A.ligar(); await A.d.enviar(dados('Apto', [doc(1), doc(2)]));
+  // com o código antigo no Google, nada falha e a exclusão espera
+  fs.rmSync(A.doc('abc/a1.pdf')); A.d.excluir('abc/a1.pdf'); assert.equal((await A.d.enviar(dados('Apto', [doc(2)]))).ok, true); assert.equal(g.vivos('documento').length, 2);
+  g.trocarCodigo = (c) => c; usar(A.d.scriptAtual()); assert.equal((await A.d.enviar(dados('Apto', [doc(2)]), true)).ok, true);
+  assert.deepEqual(g.vivos('documento').map(a => a.conteudo.toString()), ['dois']);
+  assert.equal((await A.d.enviar(dados('Apto', [doc(2)]), false, null, true)).igual, true); assert.equal(g.vivos('documento').length, 1); // não volta
+  // a resposta se perde: tenta de novo; documento que ainda está nos dados nunca é apagado
+  A.por('abc/a3.pdf', 'três'); await A.d.enviar(dados('Apto', [doc(2), doc(3)])); A.d.excluir('abc/a2.pdf'); A.d.excluir('abc/a3.pdf');
+  g.falharDepois = 'apagar'; assert.equal((await A.d.enviar(dados('Apto', [doc(2)]))).ok, false); assert.equal((await A.d.enviar(dados('Apto', [doc(2)]))).ok, true);
+  assert.deepEqual(g.vivos('documento').map(a => a.conteudo.toString()), ['dois']); assert.equal(g.itens.get('arquivo-particular').lixo, false);
+});
+
 test('drive: falhas não mudam a conexão e explicam o motivo', async (t) => {
   const { g, pc } = await montar(t), A = pc('a', { limite: 10 });
   await assert.rejects(A.d.conectar('https://docs.google.com/x'), /exec/); await assert.rejects(A.d.conectar(g.base), /primeiro o link/);
@@ -150,7 +187,7 @@ test('drive: documentos com nome original na pasta do imóvel, inclusive os que 
   const A = pc('a', { lista }), a1 = { arquivo: 'a1.pdf', nome: 'Contrato.doc.pdf' }, a2 = { arquivo: 'a2.pdf', nome: 'boleto.pdf' };
   const onde = () => g.vivos('documento').map(d => g.itens.get(d.pai).nome + '/' + d.nome).sort();
   // código da versão 0.9.6
-  g.trocarCodigo = (c) => c.replace('var CODIGO = 4', 'var CODIGO = 2').replace(', arrumar: arrumar', '');
+  g.trocarCodigo = (c) => c.replace('var CODIGO = 5', 'var CODIGO = 2').replace(', arrumar: arrumar', '');
   await A.ligar(); assert.equal((await A.d.enviar(dados('Vila Exemplo', [a1]))).ok, true);
   assert.deepEqual(onde(), ['Documentos - Do Contrato à Chave/Contrato.doc [a1].pdf']); assert.equal(A.d.status().codigoAntigo, true);
   // código novo: arruma o que já estava e envia o próximo direto no lugar

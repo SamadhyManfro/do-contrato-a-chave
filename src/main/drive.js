@@ -8,7 +8,7 @@ const criarRegistro = require('./registro');
 const { nomeNoDrive } = require('./copias');
 
 const URL_OK = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/;
-const CODIGO = 4; // versão do drive.gs; aumentar nos dois quando as pessoas precisarem colar o código novo
+const CODIGO = 5; // versão do drive.gs; aumentar nos dois quando as pessoas precisarem colar o código novo
 const LIMITE = 35 * 1024 * 1024; // o Apps Script recebe até 50 MB por pedido, e o documento cresce 1/3 no envio
 const hoje = () => new Date().toLocaleDateString('sv'); // AAAA-MM-DD no horário local
 const vazio = (d) => !d?.imoveis?.length && !d?.remessas?.length;
@@ -51,7 +51,7 @@ module.exports = function criarDrive({ arquivo, cofre, lista, aceitarLocal = fal
     try {
       res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...campos, chave, acao }), signal: AbortSignal.timeout(6 * 60000) });
       r = await res.text();
-    } catch (e) { throw new Error(e.name === 'TimeoutError' ? 'O Google demorou demais para responder' : 'Sem conexão com o Google'); }
+    } catch (e) { throw Object.assign(new Error(e.name === 'TimeoutError' ? 'O Google demorou demais para responder' : 'Sem conexão com o Google'), { semRede: true }); }
     try { r = JSON.parse(r); } catch { throw new Error('O Google não aceitou o pedido. Na implantação, confira se "Quem pode acessar" está como "Qualquer pessoa" e se você autorizou o acesso'); }
     if (r.ok) return r;
     throw new Error(r.erro === 'CHAVE_INVALIDA' ? 'O código publicado é de outra conexão. Copie o código de novo, cole no Apps Script e publique uma nova versão'
@@ -85,8 +85,15 @@ module.exports = function criarDrive({ arquivo, cofre, lista, aceitarLocal = fal
   function desconectar() { gravar({ pc: ler().pc }); registro.limpar(); return status(); }
 
   // ---------- envio ----------
-  /** Uma chamada só para a cópia dos dados e o registro. `resumo` é a tabela com a situação de cada imóvel. */
-  const enviar = (dados, forcar = false, resumo = null) => emFila(async () => {
+  /** Documento excluído no app: sai do Drive no próximo envio, depois que os dados sem ele estiverem gravados. */
+  function excluir(chave) { const c = ler(); if (c.url) gravar({ ...c, excluidos: [...new Set([...(c.excluidos || []), chave])] }); }
+  const aExcluir = (dados) => { const usados = new Set(lista(dados).map(d => d.chave)); return (ler().excluidos || []).filter(k => !usados.has(k)); };
+  const ehMinha = (x, c) => x.pc ? x.pc === c.pc : x.nome.endsWith(`-${c.pc}.json`);
+  /**
+   * Uma chamada só para a cópia dos dados e o registro. `resumo` é a tabela com a situação de cada imóvel.
+   * `conferir` (só ao abrir o app, para não atrasar cada salvamento): olha se tudo ainda está na pasta e salva de novo o que a pessoa apagou lá.
+   */
+  const enviar = (dados, forcar = false, resumo = null, conferir = false) => emFila(async () => {
     const c = ler();
     if (!c.url) return { ok: false, desconectado: true };
     if (vazio(dados) && !c.ultimoEnvio) return { ok: true, vazio: true }; // computador novo: primeiro restaurar, não enviar dados vazios
@@ -98,9 +105,18 @@ module.exports = function criarDrive({ arquivo, cofre, lista, aceitarLocal = fal
     // a mesma organização do computador: pasta com o nome do imóvel e arquivo com o nome original
     const lugares = cabem.filter(d => d.local).map(d => ({ chave: d.chave, pasta: d.local.split('/')[0], nome: d.local.split('/')[1] }));
     const arrumado = createHash('sha256').update(JSON.stringify(lugares)).digest('hex'), pastas = (c.codigo || 1) >= 3;
-    if (!forcar && !lotes.length && c.hash === hash && (!pastas || c.arrumado === arrumado) && cabem.every(d => enviados.has(d.chave))) return { ok: true, igual: true };
+    const igual = !forcar && !((c.codigo || 1) >= 5 && aExcluir(dados).length) && !lotes.length && c.hash === hash && (!pastas || c.arrumado === arrumado) && cabem.every(d => enviados.has(d.chave));
+    if (igual && !conferir) return { ok: true, igual: true };
     try {
-      if (forcar || !c.enviados) enviados = new Set((await pedir(c, 'documentos')).documentos.map(d => d.chave)); // confere no Drive o que já está lá
+      let repostos = 0;
+      if (forcar || conferir || !c.enviados) { // confere no Drive o que já está lá
+        const la = new Set((await pedir(c, 'documentos')).documentos.map(d => d.chave));
+        repostos = cabem.filter(d => enviados.has(d.chave) && !la.has(d.chave)).length;
+        enviados = la;
+        const semDados = igual && !(await pedir(c, 'copias')).copias.some(x => ehMinha(x, c));
+        if (igual && !repostos && !semDados) return { ok: true, igual: true };
+        if (semDados) repostos++;
+      }
       // documentos primeiro: a cópia dos dados nunca cita um documento que ainda não subiu
       for (const d of cabem) {
         if (enviados.has(d.chave)) continue;
@@ -114,10 +130,17 @@ module.exports = function criarDrive({ arquivo, cofre, lista, aceitarLocal = fal
       if (r.codigo >= 3 && lugares.length && (forcar || c.arrumado !== arrumado)) {
         for (let i = 0; i < 100 && (await pedir(c, 'arrumar', { documentos: lugares })).falta; i++);
       }
+      const fora = r.codigo >= 5 ? aExcluir(dados) : []; // com o código antigo, espera a pessoa trocar
+      if (fora.length) {
+        await pedir(c, 'apagar', { documentos: fora });
+        fora.forEach(k => enviados.delete(k));
+        anotar(c.sessao, { excluidos: (ler().excluidos || []).filter(k => !fora.includes(k)) });
+      }
       const registroErro = !r.registroErro ? null : /permiss/i.test(r.registroErro) ? 'falta autorizar o Google Planilhas' : r.registroErro;
       anotar(c.sessao, { codigo: r.codigo || 1, registro: /^[\w-]{10,100}$/.test(r.registro?.id || '') ? r.registro.id : c.registro, registroErro, hash, arrumado: r.codigo >= 3 ? arrumado : null, enviados: [...enviados], grandes, ultimoEnvio: new Date().toISOString(), ultimoErro: null });
-      return { ok: true };
+      return { ok: true, ...(repostos ? { repostos } : {}) };
     } catch (e) {
+      if (igual && e.semRede) return { ok: true, igual: true }; // era só uma conferência, e o que havia para salvar já foi salvo
       anotar(c.sessao, { ultimoErro: e.message, enviados: null }); // sem saber até onde foi, a próxima tentativa confere no Drive
       return { ok: false, erro: e.message };
     }
@@ -128,7 +151,7 @@ module.exports = function criarDrive({ arquivo, cofre, lista, aceitarLocal = fal
   const copias = () => emFila(async () => {
     const c = ler();
     return (await pedir(c, 'copias')).copias.sort((a, b) => b.quando.localeCompare(a.quando))
-      .map(x => ({ id: x.id, quando: x.quando, imoveis: x.imoveis, estePC: x.pc ? x.pc === c.pc : x.nome.endsWith(`-${c.pc}.json`) }));
+      .map(x => ({ id: x.id, quando: x.quando, imoveis: x.imoveis, estePC: ehMinha(x, c) }));
   });
   async function baixar(c, id) {
     const partes = [];
@@ -159,6 +182,6 @@ module.exports = function criarDrive({ arquivo, cofre, lista, aceitarLocal = fal
     return { dados, documentos: faltam.length - naoAchados, naoAchados };
   });
 
-  return { status, script, scriptAtual, avisarTroca: registro.avisar, conectar, desconectar, enviar, copias, restaurar };
+  return { status, script, scriptAtual, avisarTroca: registro.avisar, conectar, desconectar, excluir, enviar, copias, restaurar };
 };
 module.exports.idDaPasta = idDaPasta;

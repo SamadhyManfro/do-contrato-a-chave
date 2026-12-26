@@ -9,7 +9,7 @@ var PASTA = '__PASTA__';
 var NOME_DADOS = 'Dados - Do Contrato à Chave';
 var NOME_DOCUMENTOS = 'Documentos - Do Contrato à Chave';
 var NOME_REGISTRO = 'Registro - Do Contrato à Chave';
-var CODIGO = 4; // versão deste código, para o app avisar quando for preciso trocar
+var CODIGO = 5; // versão deste código, para o app avisar quando for preciso trocar
 var PARTE = 6 * 1024 * 1024; // os documentos voltam para o app em partes deste tamanho
 
 /** Execute esta função uma vez (botão Executar) para o Google pedir a autorização. Ela cria a planilha de registro. */
@@ -26,7 +26,7 @@ function doPost(e) {
   try {
     var d = JSON.parse(e.postData.contents);
     if (d.chave !== CHAVE) throw new Error('CHAVE_INVALIDA');
-    var acoes = { testar: testar, documentos: listarDocumentos, documento: gravarDocumento, dados: gravarDados, copias: listarCopias, baixar: baixar, arrumar: arrumar };
+    var acoes = { testar: testar, documentos: listarDocumentos, documento: gravarDocumento, dados: gravarDados, copias: listarCopias, baixar: baixar, arrumar: arrumar, apagar: apagar };
     if (!Object.prototype.hasOwnProperty.call(acoes, d.acao)) throw new Error('Pedido desconhecido');
     trava.waitLock(60000);
     r = acoes[d.acao](abrirPasta(), d);
@@ -101,11 +101,20 @@ function arrumar(pasta, d) {
     if (doc.pasta !== x.pasta) doc.arquivo.moveTo(pastas[x.pasta] = pastas[x.pasta] || pastaDoImovel(raiz, x.pasta));
     if (doc.arquivo.getName() !== x.nome) doc.arquivo.setName(x.nome);
   });
-  if (!falta) {
-    var it = raiz.getFolders(); // pasta com o nome antigo do imóvel, já sem nada dentro
-    while (it.hasNext()) { var p = it.next(); if (!p.isTrashed() && p.getDescription() === 'app-imovel' && vazia(p)) p.setTrashed(true); }
-  }
+  if (!falta) tirarVazias(raiz); // pasta com o nome antigo do imóvel, já sem nada dentro
   return { falta: falta };
+}
+
+/** Documentos que a pessoa excluiu no app vão para a lixeira do Drive. */
+function apagar(pasta, d) {
+  documentosDoApp(pasta).forEach(function (x) { if (d.documentos.indexOf(x.info) >= 0) x.arquivo.setTrashed(true); });
+  tirarVazias(pastaDocumentos(pasta));
+  return {};
+}
+
+function tirarVazias(raiz) {
+  var it = raiz.getFolders();
+  while (it.hasNext()) { var p = it.next(); if (!p.isTrashed() && p.getDescription() === 'app-imovel' && vazia(p)) p.setTrashed(true); }
 }
 
 function vazia(p) {
