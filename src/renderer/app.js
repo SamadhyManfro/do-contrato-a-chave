@@ -1,6 +1,8 @@
 import * as E from './engine.js';
 import { montarResumo } from './resumo.js';
 import { mesclar, trocarNoLugar } from './sincronia.mjs';
+import { conferirCobranca } from './contas.js';
+import { criarExtras } from './extras.js';
 
 // ================= estado =================
 const state = {
@@ -352,6 +354,9 @@ function graficoLinhas(labels, series, { pontoFinal } = {}) {
   return h('div', null, legend([...series.map(s => [s.cor, s.nome]), ...(pontoFinal ? [[pontoFinal.cor, pontoFinal.nome]] : [])]), box);
 }
 
+// ================= telas extras =================
+const X = criarExtras({ state, h, brl, brl0, pct, num, fmtData, hojeISO, ctx, analisePadrao: (p, c) => analisePadrao(p, c), go: (...a) => go(...a), commit, render: () => render(), toast, msgErro: (e) => msgErro(e), abrirModal, confirmar, field, inText, inNum, inDate, inMoney, inSelect, campoDinheiro, segmented, tile, pageHead, $modal, anexar: (...a) => anexar(...a), movel: () => movel });
+
 // ================= sidebar =================
 function renderSidebar() {
   if (movel) return movel.pintarIndices();
@@ -383,6 +388,7 @@ function renderSidebar() {
     item('Painel', () => go('painel'), v.tipo === 'painel', nAlertas ? (nAlertas === 1 ? '1 alerta' : `${nAlertas} alertas`) : null),
     item('Calendário', () => go('calendario'), v.tipo === 'calendario'),
     item('Remessas', () => go('remessas'), v.tipo === 'remessas'),
+    item('Imposto de Renda', () => go('imposto'), v.tipo === 'imposto'),
     item(`Imóveis vendidos${vendidos.length ? ` (${vendidos.length})` : ''}`, () => go('vendidos'), v.tipo === 'vendidos' || (v.tipo === 'imovel' && vendidos.some(p => p.id === v.id))),
     h('div', { class: 'nav-section' }, 'Imóveis'),
     ...imoveis,
@@ -543,17 +549,17 @@ function viewVendidos() {
 function faixaAlertas(c) {
   const al = E.alertas(state.data, c);
   if (!al.length) return null;
-  const vencidas = al.filter(x => x.dias < 0).length;
+  const vencidas = al.filter(x => x.dias < 0).length, destino = { ir: ['Ver venda', 'analise'], entrega: ['Ver prazo', 'obra'], aluguel: ['Anotar', 'aluguel'] };
   return h('div', { class: 'card alertas' + (vencidas ? ' tem-vencida' : '') },
     h('div', { class: 'card-head' },
       h('h2', null, vencidas ? `⚠ ${vencidas} em atraso ou sem baixa` : 'Vencendo em breve'),
       state.view.tipo !== 'calendario' ? h('button', { class: 'btn sm', onclick: () => go('calendario') }, 'Ver calendário') : null),
     al.slice(0, 6).map(x => h('div', { class: 'alerta' },
-      h('span', { class: x.dias < 0 ? 'neg' : '' }, `${fmtData(x.data)} · ${E.textoDias(x.dias)}`),
+      h('span', { class: x.dias < 0 ? 'neg' : '' }, `${fmtData(x.data)} · ${x.texto || E.textoDias(x.dias)}`),
       h('span', null, `${x.titulo} — ${x.imovel}`),
-      h('b', null, brl(x.valor), x.estimado ? h('span', { class: 'muted', title: 'Valor estimado' }, ' *') : null),
+      h('b', null, x.valor == null ? '' : brl(x.valor), x.estimado ? h('span', { class: 'muted', title: 'Valor estimado' }, ' *') : null),
       x.tipo === 'parcela' ? h('button', { class: 'btn sm', onclick: () => modalPagar(imovel(x.imovelId), x.parcela) }, 'Pagar')
-        : h('button', { class: 'btn sm', onclick: () => go('imovel', x.imovelId, 'analise') }, 'Ver venda'))),
+        : h('button', { class: 'btn sm', onclick: () => go('imovel', x.imovelId, destino[x.tipo][1]) }, destino[x.tipo][0]))),
     al.length > 6 ? h('p', { class: 'small muted' }, `e mais ${al.length - 6}…`) : null);
 }
 
@@ -607,7 +613,7 @@ function verificarNotificacao() {
   if (!cfg.notificar || cfg.ultimaNotificacao === hoje) return;
   const al = E.alertas(state.data, ctx());
   if (!al.length) return;
-  const corpo = al.slice(0, 3).map(x => `${x.titulo} — ${x.imovel}: ${brl(x.valor)}, ${E.textoDias(x.dias)}`).join('\n') + (al.length > 3 ? `\ne mais ${al.length - 3}` : '');
+  const corpo = al.slice(0, 3).map(x => `${x.titulo} — ${x.imovel}: ${x.valor == null ? '' : `${brl(x.valor)}, `}${x.texto || E.textoDias(x.dias)}`).join('\n') + (al.length > 3 ? `\ne mais ${al.length - 3}` : '');
   cfg.ultimaNotificacao = hoje;
   salvar();
   window.api.notificar('Vencimentos dos seus imóveis', corpo).catch(() => {});
@@ -690,13 +696,13 @@ async function modalComentario() {
 }
 
 // ================= DOCUMENTOS =================
-const CATEGORIAS_ANEXO = ['Contrato', 'Boleto', 'Comprovante', 'Nota fiscal', 'Escritura / registro', 'Avaliação', 'Outro'];
+const CATEGORIAS_ANEXO = ['Contrato', 'Boleto', 'Comprovante', 'Nota fiscal', 'Escritura / registro', 'Avaliação', 'Foto da obra', 'Vistoria', 'Outro'];
 const msgErro = (e) => e.message.replace(/^.*Error: /, '');
-async function anexar(p, { categoria = 'Contrato', parcelaId = null } = {}) {
+async function anexar(p, { categoria = 'Contrato', parcelaId = null, ref } = {}) {
   try {
     const novos = await window.api.anexar(p.id);
     if (!novos.length) return 0;
-    (p.anexos ||= []).push(...novos.map(a => ({ id: E.novoId(), ...a, categoria, parcelaId, data: hojeISO() })));
+    (p.anexos ||= []).push(...novos.map(a => ({ id: E.novoId(), ...a, categoria, parcelaId, ...(ref ? { ref } : {}), data: hojeISO() })));
     commit();
     toast(`${novos.length} documento(s) anexado(s)`);
     return novos.length;
@@ -746,12 +752,12 @@ function abaDocumentos(p) {
 function viewImovel() {
   const p = imovel(state.view.id);
   if (!p) { state.view = { tipo: 'painel' }; return viewPainel(); }
-  const abas = [['resumo', 'Resumo'], ['parcelas', 'Parcelas'], ['previsao', 'Previsão'], ['financiamento', 'Financiamento'], ['custos', 'Custos extras'], ['analise', 'Análise e venda'], ['documentos', 'Documentos'], ['contrato', 'Contrato']];
+  const abas = [['resumo', 'Resumo'], ['parcelas', 'Parcelas'], ['previsao', 'Previsão'], ['financiamento', 'Financiamento'], ['custos', 'Custos extras'], ['analise', 'Análise e venda'], ['obra', 'Obra e chaves'], ['aluguel', 'Aluguel'], ['documentos', 'Documentos'], ['contrato', 'Contrato']];
   const aba = state.view.aba || 'resumo';
-  const corpo = { resumo: abaResumo, parcelas: abaParcelas, previsao: abaPrevisao, financiamento: abaFinanciamento, custos: abaCustos, analise: abaAnalise, documentos: abaDocumentos, contrato: abaContrato }[aba](p);
+  const corpo = { resumo: abaResumo, parcelas: abaParcelas, previsao: abaPrevisao, financiamento: abaFinanciamento, custos: abaCustos, analise: abaAnalise, obra: X.abaObra, aluguel: X.abaAluguel, documentos: abaDocumentos, contrato: abaContrato }[aba](p);
   const sub = [p.unidade, p.construtora, p.cidade && `${p.cidade}/${p.uf}`, p.venda?.data ? `Vendido em ${fmtData(p.venda.data)}` : null].filter(Boolean).join(' · ');
   return [
-    pageHead(p.nome || 'Sem nome', sub || 'Complete os dados na aba Contrato'),
+    pageHead(p.nome || 'Sem nome', sub || 'Complete os dados na aba Contrato', p.parcelas.length ? h('button', { class: 'btn', onclick: () => X.pdfImovel(p) }, 'Relatório em PDF') : null),
     h('div', { class: 'tabs' }, abas.map(([k, l]) => h('button', { class: 'tab' + (k === aba ? ' active' : ''), onclick: () => go('imovel', p.id, k) }, l))),
     h('div', { class: 'page-body' }, corpo),
   ];
@@ -828,6 +834,7 @@ function abaParcelas(p) {
       segmented([['todas', `Todas (${todas.length})`], ['abertas', 'A pagar'], ['pagas', 'Pagas']], f, (v) => { state.filtroParcelas = v; render(); }),
       h('div', { class: 'actions' },
         h('button', { class: 'btn', onclick: () => exportarCsvParcelas(p, todas) }, 'Exportar CSV'),
+        h('button', { class: 'btn', onclick: () => X.modalAntecipar(p) }, 'Antecipar…'),
         h('button', { class: 'btn', onclick: () => modalParcela(p, null) }, '+ Parcela avulsa'),
         h('button', { class: 'btn primary', onclick: () => modalSerie(p) }, 'Gerar série (mensais / balões)'))),
     lista.length ? h('div', { class: 'table-wrap tall' }, h('table', null,
@@ -841,7 +848,7 @@ function abaParcelas(p) {
         h('td', { class: 'num' }, brl(par.valorCorrigido)),
         h('td', null, badge(par.status)),
         h('td', { class: 'num' }, par.pago ? fmtData(par.pago.data) : ''),
-        h('td', { class: 'num' }, par.pago ? brl(par.pago.valor) : ''),
+        h('td', { class: 'num' }, par.pago ? brl(par.pago.valor) : '', diferencaPaga(p, par, c)),
         h('td', { class: 'num' },
           !par.pago && par.status !== 'transferida' ? h('button', { class: 'btn sm', onclick: () => modalPagar(p, par) }, 'Pagar') : null, ' ',
           h('button', { class: 'btn sm ghost', title: 'Editar', onclick: () => modalParcela(p, par) }, '✎'))))),
@@ -849,6 +856,13 @@ function abaParcelas(p) {
       h('div', { class: 'card empty' }, h('p', null, 'Nenhuma parcela neste filtro.')),
     h('p', { class: 'small muted', style: { marginTop: '10px' } }, 'Valor-base = valor da parcela no contrato, na data-base do índice. Fator = correção acumulada do índice desde o mês-base (com a defasagem do contrato). "Estimada" = usa índice ainda não publicado (projetado).'),
   ];
+}
+
+/** Mostra quanto a parcela paga ficou acima ou abaixo do valor calculado pelo índice. */
+function diferencaPaga(p, par, c) {
+  if (!par.pago || par.estimado || par.antecipada || par.corrige === false || par.origem === 'financiamento') return null;
+  const r = conferirCobranca(p, par, c, par.pago.valor);
+  return r && !r.bate ? h('span', { class: 'dif', title: `Calculado pelo índice: ${brl(r.esperado)}. A diferença pode ser multa por atraso ou desconto.` }, `${r.diferenca > 0 ? '+' : '−'}${num(Math.abs(r.diferenca))}`) : null;
 }
 
 function exportarCsvParcelas(p, lista) {
@@ -866,10 +880,11 @@ function modalPagar(p, par) {
   const f = { data: hojeISO(), valor: Math.round(par.valorCorrigido * 100) / 100 };
   const inp = campoDinheiro(f.valor);
   const dt = h('input', { type: 'date', value: f.data });
+  const conf = X.conferencia(p, par, inp, dt), codigo = X.campoCodigo(p, par.id, (r) => { if (r.valor && !r.outroMes) { inp.value = num(r.valor); inp.dispatchEvent(new Event('change')); } });
   abrirModal(`Registrar pagamento — ${E.TIPOS_PARCELA[par.tipo]} ${E.fmtMes(par.vencimento)}`,
     h('div', null,
-      h('p', { class: 'hint' }, `Valor previsto: ${brl(par.valorCorrigido)}${par.estimado ? ' (com índice projetado)' : ''}. Informe o valor exato do boleto pago.`),
-      h('div', { class: 'form' }, field('Data do pagamento', dt), field('Valor pago (R$)', inp), listaAnexosParcela(p, par.id))),
+      h('p', { class: 'hint' }, `Valor calculado: ${brl(par.valorCorrigido)}${par.estimado ? ' (com índice projetado)' : ''}. Digite o valor do boleto: o app confere se a cobrança está certa.`),
+      h('div', { class: 'form' }, field('Data do pagamento', dt), field('Valor do boleto (R$)', inp), h('div', { class: 'field wide' }, conf), codigo, listaAnexosParcela(p, par.id))),
     h('button', { class: 'btn primary', onclick: () => {
       if (!E.lerDinheiro(inp.value)) return toast('Informe o valor pago');
       orig.pago = { data: dt.value || hojeISO(), valor: E.lerDinheiro(inp.value) };
@@ -1151,7 +1166,7 @@ function cardEuro(p, a, futura) {
         tile(a.vendido ? 'Lucro em euros' : 'Lucro estimado em euros', eur(e.lucro), `${pct(e.roi, 1)} sobre o investido · em reais: ${pct(a.roi, 1)}`, e.lucro >= 0 ? 'good' : 'bad'),
         tile('Rentabilidade em euros (TIR)', e.tir != null ? `${pct(e.tir, 1)} a.a.` : '—', a.tir != null ? `Em reais: ${pct(a.tir, 1)} a.a.` : '')),
       h('div', { class: 'kv', style: { maxWidth: '560px' } },
-        linha('Ganho com o imóvel', eur(e.doImovel), cor(e.doImovel)),
+        linha(a.aluguel ? 'Ganho com o imóvel e os aluguéis' : 'Ganho com o imóvel', eur(e.doImovel), cor(e.doImovel)),
         linha('Ganho ou perda com o câmbio', eur(e.doCambio), cor(e.doCambio)),
         linha('= Lucro em euros', eur(e.lucro), 'total ' + cor(e.lucro))),
       h('p', { class: 'small muted', style: { marginTop: '12px' } },
@@ -1174,13 +1189,13 @@ function abaAnalise(p) {
   const ganhouCdi = a.vsCdi >= 0;
   const labels = a.serie.map(s => E.fmtMes(s.mes));
   const venda = p.venda || {};
-  const vendaForm = { data: venda.data || hojeISO(), valor: venda.valor ?? '', corretagem: venda.corretagem ?? '', outrosCustos: venda.outrosCustos ?? '', saldoQuitado: venda.saldoQuitado ?? '', ir: venda.ir ?? '', isencao: venda.isencao || '', valorReinvestido: venda.valorReinvestido ?? '' };
+  const vendaForm = { data: venda.data || hojeISO(), valor: venda.valor ?? '', corretagem: venda.corretagem ?? '', outrosCustos: venda.outrosCustos ?? '', saldoQuitado: venda.saldoQuitado ?? '', ir: venda.ir ?? '', isencao: venda.isencao || '', valorReinvestido: venda.valorReinvestido ?? '', residencia: venda.residencia || st.residencia || 'brasil' };
   const av = { data: hojeISO(), valor: '', fonte: '' };
   const avs = [...(p.avaliacoes || [])].sort((x, y) => y.data.localeCompare(x.data));
 
   // o mesmo dinheiro, nas mesmas datas, em outras aplicações
   const comparar = [
-    [a.vendido ? 'Este imóvel' : 'Este imóvel (se vendesse)', a.recebidoLiquido, 'Depois de corretagem, saldo devedor e IR'],
+    [a.vendido ? 'Este imóvel' : 'Este imóvel (se vendesse)', a.retorno, `Depois de corretagem, saldo devedor e IR${a.aluguel ? ', com os aluguéis' : ''}`],
     ['CDI', a.cdiLiquido, 'Líquido de IR'],
     ['Euro', a.euro, 'Sem descontar IR nem taxas'],
     ['Bitcoin', a.bitcoin, 'Sem descontar IR nem taxas'],
@@ -1195,7 +1210,7 @@ function abaAnalise(p) {
         : h('tr', null, h('td', null, h('b', null, nome)), h('td', { class: 'num' }, brl0(valor)),
           h('td', { class: 'num ' + (valor >= a.investido ? 'pos' : 'neg') }, brl0(valor - a.investido)),
           h('td', { class: 'num' }, pct(valor / a.investido - 1, 1)),
-          h('td', { class: 'num' }, i ? brl0(valor - a.recebidoLiquido) : '—'), h('td', { class: 'small muted' }, obs)))))));
+          h('td', { class: 'num' }, i ? brl0(valor - a.retorno) : '—'), h('td', { class: 'small muted' }, obs)))))));
 
   return [
     a.vendido ? h('div', { class: 'note' }, `Imóvel vendido em ${fmtData(p.venda.data)}. Os números abaixo são o resultado real do investimento.`) :
@@ -1228,6 +1243,7 @@ function abaAnalise(p) {
           h('span', null, `(−) IR sobre ganho de capital (${a.irInformado ? 'informado' : 'estimado'})`), h('span', null, brl(-a.ir)),
           h('span', null, '(−) Saldo devedor quitado / transferido'), h('span', null, brl(-a.saldoQuitado)),
           h('span', { class: 'total' }, '= Recebido líquido'), h('span', { class: 'total' }, brl(a.recebidoLiquido)),
+          a.aluguel ? [h('span', null, '(+) Aluguéis, sem taxas e imposto'), h('span', null, brl(a.aluguel))] : null,
           h('span', null, '(−) Parcelas pagas'), h('span', null, brl(-a.totalPagoParcelas)),
           h('span', null, '(−) Custos extras'), h('span', null, brl(-a.custos)),
           h('span', { class: 'total' }, '= Lucro'), h('span', { class: 'total ' + (a.lucro >= 0 ? 'pos' : 'neg') }, brl(a.lucro)),
@@ -1238,7 +1254,8 @@ function abaAnalise(p) {
             field('Data da venda', inDate(p.simulacao, 'data')),
             field('Vender por (R$)', inMoney(p.simulacao, 'valor', { allowEmpty: true, placeholder: 'usar avaliação' })),
             field('Corretagem (%)', inNum(p.simulacao, 'corretagemPct', { step: 0.5, min: 0, placeholder: `${st.corretagemPct} (padrão)` })),
-            camposIsencao(p.simulacao, true))) : null)),
+            c.residencia === 'exterior' ? null : camposIsencao(p.simulacao, true)),
+          h('p', { class: 'small' }, h('button', { class: 'link', onclick: () => X.modalDistrato(p) }, 'E se eu desistir da compra? Simular distrato'))) : null)),
     cardEuro(p, a, futura),
     cardComparar,
     cardIR(a),
@@ -1260,6 +1277,7 @@ function abaAnalise(p) {
           field('Corretagem paga (R$)', inMoney(vendaForm, 'corretagem', { rerender: false })),
           field('Outros custos da venda (R$)', inMoney(vendaForm, 'outrosCustos', { rerender: false }), 'Taxa de cessão, certidões…'),
           field('Saldo devedor quitado (R$)', inMoney(vendaForm, 'saldoQuitado', { rerender: false, allowEmpty: true, placeholder: 'automático' }), 'Vazio = calcula pelas parcelas em aberto. Use 0 se o comprador assumiu e o valor de venda já é só o seu ágio.'),
+          field('Onde você morava no dia da venda', inSelect(vendaForm, 'residencia', X.RESIDENCIAS, { rerender: false })),
           camposIsencao(vendaForm, false),
           field('IR pago (R$)', inMoney(vendaForm, 'ir', { rerender: false, allowEmpty: true, placeholder: 'automático' }), 'Vazio = usa a estimativa do app. Preencha com o valor do DARF depois de pagar.')),
         h('div', { class: 'actions', style: { marginTop: '14px' } },
@@ -1279,25 +1297,29 @@ function camposIsencao(obj, rerender) {
 function cardIR(a) {
   const i = a.irEstimado;
   return h('div', { class: 'card' },
-    h('h2', null, 'Imposto de Renda sobre o ganho'), h('p', { class: 'hint' }, 'Estimativa para pessoa física residente no Brasil'),
+    h('h2', null, 'Imposto de Renda sobre o ganho'), h('p', { class: 'hint' }, i.fora ? 'Estimativa para pessoa física que mora fora do Brasil. ' : 'Estimativa para pessoa física que mora no Brasil. ', h('button', { class: 'link', onclick: () => go('imposto') }, 'Mudar')),
     i.aviso ? h('div', { class: 'note warn' }, i.aviso) : null,
     h('div', { class: 'kv' },
       h('span', null, 'Valor de venda − corretagem'), h('span', null, brl(i.valorLiquido)),
       h('span', null, 'Custo: parcelas pagas + saldo quitado'), h('span', null, brl(-(i.custoAquisicao - i.custosDedutiveis))),
       h('span', null, 'Custo: extras que abatem no IR'), h('span', null, brl(-i.custosDedutiveis)),
       h('span', { class: 'total' }, '= Ganho de capital'), h('span', { class: 'total' }, brl(i.ganhoBruto)),
-      h('span', null, `Redução por tempo (fator ${num(i.fator, 4)})`), h('span', null, brl(i.ganhoReduzido - i.ganhoBruto)),
+      i.fora ? null : [h('span', null, `Redução por tempo (fator ${num(i.fator, 4)})`), h('span', null, brl(i.ganhoReduzido - i.ganhoBruto))],
       i.fracaoIsenta ? [h('span', null, `Parte isenta (${pct(i.fracaoIsenta, 0)})`), h('span', null, brl(i.baseCalculo - i.ganhoReduzido))] : null,
       h('span', null, 'Base de cálculo'), h('span', null, brl(i.baseCalculo)),
       h('span', { class: 'total' }, '= IR estimado'), h('span', { class: 'total ir-total' }, brl(i.imposto))),
     i.fracaoIsenta ? h('p', { class: 'small pos' }, `Economia com a isenção: ${brl(i.semIsencao - i.imposto)}`) : null,
-    h('p', { class: 'small muted' }, i.imposto ? `DARF até ${fmtData(i.vencimento)} (último dia útil do mês seguinte à venda; confira feriados). ` : '', `Prazo para reinvestir: ${fmtData(i.prazoReinvestir)}.`),
-    h('details', { class: 'small' }, h('summary', null, 'Regras usadas'), h('ul', null, [
+    h('p', { class: 'small muted' }, i.fora ? (i.imposto ? `Vence no dia da venda (${fmtData(i.vencimento)}); quem paga é você ou seu procurador no Brasil.` : '') : [i.imposto ? `DARF até ${fmtData(i.vencimento)} (último dia útil do mês seguinte à venda; confira feriados). ` : '', `Prazo para reinvestir: ${fmtData(i.prazoReinvestir)}.`]),
+    h('details', { class: 'small' }, h('summary', null, 'Regras usadas'), h('ul', null, (i.fora ? [
+      'Alíquota de 15% até R$ 5 milhões de ganho; 17,5%, 20% e 22,5% só nas faixas acima.',
+      'Sem a redução por tempo e sem as isenções de quem mora no Brasil (IN SRF 208/2002, art. 26, § 5º). Há quem discuta isso na Justiça.',
+      'Custo sem comprovante conta como zero: guarde boletos, comprovantes e contrato.',
+      'O país onde você mora também pode cobrar imposto sobre o ganho.', 'Confirme com um contador.'] : [
       'Alíquota de 15% até R$ 5 milhões de ganho; 17,5%, 20% e 22,5% só nas faixas acima.',
       'Único imóvel: venda até R$ 440 mil, sendo o único que você tem e sem ter vendido outro nos últimos 5 anos.',
       '180 dias: venda de imóvel residencial com compra de outro residencial no Brasil. Vale uma vez a cada 5 anos; se usar só parte do dinheiro, a isenção é proporcional.',
-      'Não considera venda recebida em parcelas nem vendedor que mora fora do Brasil.',
-      'O cálculo oficial é feito no programa GCAP da Receita. Confirme com um contador.'].map(t => h('li', null, t)))));
+      'Não considera venda recebida em parcelas.',
+      'O cálculo oficial é feito no programa GCAP da Receita. Confirme com um contador.']).map(t => h('li', null, t)))));
 }
 
 // ---------- contrato ----------
@@ -1335,6 +1357,8 @@ function abaContrato(p) {
           h('option', { value: '' }, sinds.length ? 'Automático (principal do estado)' : 'Carregando…'), sinds.map(s => h('option', { value: s.id, selected: sp[uf] === s.id }, s.nome))), `${uf} tem mais de um Sinduscon que calcula o CUB`) : null,
         field('Mês-base do índice', inMonth(p, 'mesBase'), 'Mês do índice usado na assinatura (valores-base das parcelas estão nesse índice)'),
         field('Defasagem (meses)', inSelect(p, 'defasagem', [[0, '0 — índice do próprio mês'], [1, '1 — índice do mês anterior'], [2, '2 — índice de 2 meses antes'], [3, '3 meses']]), 'Quantos meses antes do vencimento é o índice usado'),
+        field('Multa por atraso (%)', inNum(p, 'multaAtraso', { step: 0.5, min: 0, placeholder: '2' }), 'Cobrada uma vez sobre a parcela atrasada. Vazio = 2%, o mais comum'),
+        field('Juros por atraso (% ao mês)', inNum(p, 'jurosAtraso', { step: 0.1, min: 0, placeholder: '1' }), 'Contados por dia. Vazio = 1%, o mais comum'),
         h('label', { class: 'check field' }, h('input', { type: 'checkbox', checked: !!p.semDeflacao, onchange: (e) => { p.semDeflacao = e.target.checked; commit(); } }), 'Não aplicar deflação (fator mínimo 1)'),
       )),
     h('div', { class: 'card' },
@@ -1771,6 +1795,7 @@ function viewConfig() {
         h('div', { class: 'form', style: { marginTop: '12px' } },
           field('Corretagem padrão na simulação de venda (%)', inNum(st, 'corretagemPct', { step: 0.5, min: 0 })),
           field('Meses de previsão no painel', inSelect(st, 'mesesPrevisao', [[12, '12'], [24, '24'], [36, '36'], [60, '60'], [999, 'Até a última parcela']])))),
+      X.cardResidencia(),
       h('div', { class: 'card' },
         h('h2', null, 'Alertas de vencimento'),
         h('p', { class: 'hint' }, 'O app avisa uma vez por dia, enquanto estiver aberto. O app do celular avisa mesmo fechado.'),
@@ -1796,7 +1821,7 @@ function viewConfig() {
   ];
 }
 
-function carregarExemplo() {
+async function carregarExemplo() {
   const hoje = E.ym();
   const p = E.novoImovel();
   Object.assign(p, {
@@ -1813,9 +1838,12 @@ function carregarExemplo() {
   p.custos = [
     { id: E.novoId(), data: `${E.addMonths(hoje, -14)}-20`, categoria: 'Taxa de assessoria / SATI', descricao: '', valor: 2500 },
   ];
+  const faltam = E.indicesNecessarios({ imoveis: [p] }).filter(k => !state.data.indices[k]);
+  if (faltam.length) { toast('Buscando os índices…'); await atualizarIndices({ chaves: faltam }); } // os pagamentos do exemplo usam o índice de verdade
   state.data.imoveis.push(p);
   const c = ctx();
   const calc = Object.fromEntries(E.calcularParcelas(p, c).map(x => [x.id, x]));
+  p.andamento = [[-6, 18, 'Fundação pronta'], [-3, 29, 'Estrutura no 5º andar'], [-1, 37, 'Estrutura no 9º andar']].map(([m, pct, nota]) => ({ id: E.novoId(), data: `${E.addMonths(hoje, m)}-20`, pct, nota }));
   for (const par of p.parcelas) if (!par.pago && par.vencimento < hoje) par.pago = { data: `${par.vencimento}-10`, valor: Math.round(calc[par.id].valorCorrigido * 100) / 100 };
   commit({ rerender: false, checarIndices: true });
   go('imovel', p.id, 'resumo');
@@ -1865,7 +1893,7 @@ function render() {
   if (movel) return movel.render();
   renderSidebar();
   const v = state.view.tipo;
-  const conteudo = v === 'imovel' ? viewImovel() : v === 'indices' ? viewIndices() : v === 'calendario' ? viewCalendario() : v === 'config' ? viewConfig() : v === 'remessas' ? viewRemessas() : v === 'vendidos' ? viewVendidos() : viewPainel();
+  const conteudo = v === 'imovel' ? viewImovel() : v === 'indices' ? viewIndices() : v === 'calendario' ? viewCalendario() : v === 'config' ? viewConfig() : v === 'remessas' ? viewRemessas() : v === 'vendidos' ? viewVendidos() : v === 'imposto' ? X.viewImposto() : viewPainel();
   const scroll = $main.scrollTop;
   $main.replaceChildren(...[avisoVersao(), conteudo].flat(Infinity).filter(Boolean));
   $main.scrollTop = scroll;
@@ -1873,8 +1901,8 @@ function render() {
 
 (async function init() {
   state.data = await window.api.carregar();
-  if (window.api.telas) movel = window.api.telas({ E, state, gd, sv, h, $main, $modal, brl, brl0, pct, num, eur, fmtData, hojeISO, ctx, analisePadrao, imovel, go, commit, salvar, render, toast, msgErro, abrirModal, confirmar, field, inSelect, inNum, campoDinheiro, segmented, barraEnvio, textoDrive, indicadorSalvo, enviarDrive, atualizarIndices, novoImovel, carregarExemplo, destruirGraficos, modalParcela, modalSerie, modalComentario, listaDeCopias, trocarNoLugar, horaDe, envioPendente, CATEGORIAS_ANEXO,
-    vistas: { indices: viewIndices, remessas: viewRemessas, vendidos: viewVendidos, resumo: abaResumo, previsao: abaPrevisao, financiamento: abaFinanciamento, custos: abaCustos, analise: abaAnalise, contrato: abaContrato } });
+  if (window.api.telas) movel = window.api.telas({ E, state, gd, sv, h, $main, $modal, brl, brl0, pct, num, eur, fmtData, hojeISO, ctx, analisePadrao, imovel, go, commit, salvar, render, toast, msgErro, abrirModal, confirmar, field, inSelect, inNum, campoDinheiro, segmented, barraEnvio, textoDrive, indicadorSalvo, enviarDrive, atualizarIndices, novoImovel, carregarExemplo, destruirGraficos, modalParcela, modalSerie, modalComentario, listaDeCopias, trocarNoLugar, horaDe, envioPendente, CATEGORIAS_ANEXO, X,
+    vistas: { indices: viewIndices, remessas: viewRemessas, vendidos: viewVendidos, resumo: abaResumo, previsao: abaPrevisao, financiamento: abaFinanciamento, custos: abaCustos, analise: abaAnalise, contrato: abaContrato, obra: X.abaObra, aluguel: X.abaAluguel, imposto: X.viewImposto } });
   window.api.tema(state.data.settings.tema || 'sistema');
   render();
   gd.status = await window.api.drive.status(); pintarSalvo();

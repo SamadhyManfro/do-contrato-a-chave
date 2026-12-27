@@ -85,6 +85,11 @@ async function documento(imovelId, arquivo) {
   return { uri, imagem: /\.(png|jpe?g|webp)$/i.test(arquivo) ? Capacitor.convertFileSrc(uri) : null };
 }
 const temAqui = (imovelId, arquivo) => disco.tamanhos.has(`anexos/${imovelId}/${arquivo}`);
+/** Relatório em PDF: abre as opções do celular para salvar, imprimir ou enviar. */
+async function salvarPdf(nome, bytes) {
+  const { uri } = await Filesystem.writeFile({ path: nome, directory: Directory.Cache, data: Buffer.from(bytes).toString('base64') });
+  try { await Share.share({ title: nome, files: [uri] }); return true; } catch (e) { if (/cancel/i.test(e.message)) return false; throw e; }
+}
 async function compartilhar(nome, texto, titulo) {
   const { uri } = await Filesystem.writeFile({ path: nome, directory: Directory.Cache, data: texto, encoding: Encoding.UTF8 });
   try { await Share.share({ title: titulo || nome, files: [uri] }); return true; } catch (e) { if (/cancel/i.test(e.message)) return false; throw e; }
@@ -133,6 +138,7 @@ window.api = {
   anexar, escolher: () => escolherArquivos(EXTENSOES.map(e => '.' + e).join(',') + ',image/*,application/pdf', false), guardarDocumento, documento, temAqui, abrirNoSistema: (uri) => FileViewer.openDocumentFromLocalPath({ path: uri }), compartilharArquivo: (uri, nome) => Share.share({ title: nome, files: [uri] }).catch(() => {}),
   abrirAnexo: (imovelId, arquivo) => window.api.verDocumento(imovelId, arquivo),
   removerAnexo: async (imovelId, arquivo) => { await disco.apagarDocumento(caminho(imovelId, arquivo)); drive.excluir(`${imovelId}/${arquivo}`); await disco.descarregar(); },
+  salvarPdf, copiar: (texto) => navigator.clipboard.writeText(texto), imagem: async (imovelId, arquivo) => (await documento(imovelId, arquivo)).imagem,
   exportarCsv: (nome, csv) => compartilhar(nome, '\ufeff' + csv), exportarAgenda: (ics) => compartilhar('vencimentos.ics', ics, 'Vencimentos'),
   exportar: ({ sinc, ...dados }) => compartilhar(`do-contrato-a-chave-${diaDeHoje()}.json`, JSON.stringify(dados, null, 2), 'Cópia dos dados'),
   importar: async (atuais) => {

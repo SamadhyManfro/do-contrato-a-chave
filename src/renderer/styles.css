@@ -127,7 +127,8 @@ body { display: flex; background: var(--page); overflow: hidden; }
 
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line-2); margin: 0 32px; position: sticky; top: 76px; background: var(--page); z-index: 4; }
 .tab { padding: 10px 14px; border: 0; background: none; font: inherit; color: var(--text-2); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
-@media (max-width: 1120px) { .tab { padding: 10px 6px; font-size: 13px; } }
+@media (max-width: 1400px) { .tab { padding: 10px 7px; font-size: 13px; } }
+@media (max-width: 1140px) { .tabs { flex-wrap: wrap; } .tab { padding: 7px 7px; } }
 .tab:hover { color: var(--text); }
 .tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
 .tabs + .page-body { padding-top: 20px; }
@@ -231,6 +232,8 @@ input[type=checkbox] { width: auto; }
 .note { padding: 10px 14px; border-radius: 6px; background: var(--info-bg); color: var(--info); font-size: 13px; margin-bottom: 14px; line-height: 1.45; }
 .note.warn { background: var(--warn-bg); color: var(--warn); }
 .note.bad { background: var(--bad-bg); color: var(--bad); }
+.note.bom { background: var(--good-bg); color: var(--good); }
+.note .link { color: inherit; font-weight: 600; }
 .empty { text-align: center; padding: 60px 20px; color: var(--text-2); }
 .empty.volta { padding: 32px 20px; }
 .copias .origem { overflow-wrap: anywhere; }
@@ -313,3 +316,25 @@ body.inicio #sidebar { display: none; }
 /* QR code que liga o celular: sempre preto no branco, para a câmera ler também no tema escuro */
 .qr-caixa { display: flex; justify-content: center; margin: 12px 0; }
 .qr { width: 300px; height: 300px; background: #fff; border-radius: 8px; fill: #000; shape-rendering: crispEdges; }
+
+/* conferência da cobrança, antecipação e distrato */
+.conferencia .note { margin: 0 0 8px; }
+.codigo code { flex: none; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.resultado { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.dif { display: block; font-size: 11.5px; color: var(--text-3); }
+[hidden] { display: none !important; }
+
+/* obra, vistoria e imposto */
+.item-linha { padding: 10px 0; border-top: 1px solid var(--line); }
+.item-topo { display: flex; align-items: center; gap: 10px; }
+.item-topo .cresce { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fotos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.mini-foto { width: 64px; height: 64px; padding: 0; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface-2); overflow: hidden; cursor: pointer; }
+.mini-foto img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.defeito { display: grid; gap: 8px; margin-top: 8px; }
+.defeito .fotos { margin: 0; }
+.comodo { border-top: 1px solid var(--line); padding: 10px 0; }
+.comodo summary { color: var(--text); }
+.comodo .badge { margin-left: 8px; }
+.texto-ir p { margin: 6px 0 10px; padding: 10px 12px; background: var(--surface-2); border-radius: 6px; line-height: 1.45; user-select: text; }
+.kv + .note, .kv + .texto-ir, .note + .texto-ir { margin-top: 14px; }

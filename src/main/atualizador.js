@@ -123,7 +123,26 @@ async function trocarPasta(origem, destino, vezes) {
   try { await insistir(() => fs.rmSync(guardados, { recursive: true, force: true }), 10); } catch { /* sobra apagada na próxima atualização */ }
 }
 
-/** Arquivo único: depois de abrir a versão nova, guarda a antiga em "Versoes antigas". */
+/**
+ * Arquivo único, com a versão nova já aberta: apaga o .exe da versão anterior, que a troca acabou de pôr em "Versoes antigas".
+ * `desde` é a hora em que a atualização começou: o que já estava guardado antes disso fica. A pasta sai junto se ficar vazia.
+ */
+async function apagarAnterior(atual, desde, vezes) {
+  if (!atual || !(desde > 0)) return 0;
+  const pasta = path.join(path.dirname(atual), PASTA_ANTIGAS);
+  let n = 0;
+  try {
+    for (const nome of fs.readdirSync(pasta)) {
+      const arq = path.join(pasta, nome);
+      if (arq === atual || !NOME_UNICO.test(nome) || fs.statSync(arq).ctimeMs < desde) continue; // mudar de pasta atualiza o ctime
+      try { await insistir(() => fs.rmSync(arq), vezes); n++; } catch { /* em uso: fica guardado, não atrapalha */ }
+    }
+    if (n) fs.rmdirSync(pasta);
+  } catch { /* não há versão guardada, ou a pasta tem outros arquivos */ }
+  return n;
+}
+
+/** Vindo de uma versão até a 0.9.10, que não trocava o nome: guarda o .exe antigo em "Versoes antigas". */
 async function guardarAntigo(antigo, atual) {
   if (!antigo || !atual || path.dirname(antigo) !== path.dirname(atual) || antigo === atual) return false;
   if (!NOME_UNICO.test(path.basename(antigo)) || !fs.existsSync(antigo)) return false;
@@ -163,4 +182,4 @@ function limparSobras(pastaExe, pastaZip) {
   } catch { /* tenta de novo na próxima abertura */ }
 }
 
-module.exports = { escolherArquivo, baixar, descompactar, abrir, esperarFechar, trocarPasta, guardarAntigo, limparSobras, precisaNomear, nomear };
+module.exports = { escolherArquivo, baixar, descompactar, abrir, esperarFechar, trocarPasta, guardarAntigo, apagarAnterior, limparSobras, precisaNomear, nomear };

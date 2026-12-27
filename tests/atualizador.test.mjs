@@ -72,6 +72,19 @@ test('atualização do arquivo único: guarda só o .exe antigo do app, na mesma
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
+test('atualização concluída: apaga só a versão que a troca acabou de guardar', async () => {
+  const d = tmp(), em = (...n) => path.join(d, ...n), dorme = (ms) => new Promise(ok => setTimeout(ok, ms)), B = em('Do Contrato A Chave - Portatil.exe');
+  try {
+    fs.mkdirSync(em('Versoes antigas')); fs.writeFileSync(em('Versoes antigas', 'DoContratoAChave-0.9.0-portatil.exe'), 'v0'); fs.writeFileSync(em('Versoes antigas', 'minhas anotacoes.txt'), 'x'); fs.writeFileSync(B, 'v1');
+    await dorme(40); const inicio = Date.now(); await dorme(40);
+    fs.writeFileSync(em('DoContratoAChave-1.1.0-portatil.exe'), 'v2'); await A.nomear(em('DoContratoAChave-1.1.0-portatil.exe'), B, '1.0.0', 1);
+    assert.equal(await A.apagarAnterior(B, 0, 1), 0); assert.equal(await A.apagarAnterior(B, inicio, 1), 1);
+    assert.deepEqual(fs.readdirSync(em('Versoes antigas')).sort(), ['DoContratoAChave-0.9.0-portatil.exe', 'minhas anotacoes.txt']); assert.equal(fs.readFileSync(B, 'utf8'), 'v2');
+    fs.rmSync(em('Versoes antigas'), { recursive: true }); fs.writeFileSync(em('DoContratoAChave-1.2.0-portatil.exe'), 'v3'); await A.nomear(em('DoContratoAChave-1.2.0-portatil.exe'), B, '1.1.0', 1);
+    assert.equal(await A.apagarAnterior(B, inicio, 1), 1); assert.deepEqual(fs.readdirSync(d), ['Do Contrato A Chave - Portatil.exe']); // a pasta vazia sai junto
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
 test('arquivo único: ganha o nome definitivo depois de fechar, guarda o anterior e não mexe em arquivo dos outros', async () => {
   const d = tmp(), em = (...n) => path.join(d, ...n), B = 'Do Contrato A Chave - Portatil.exe', ler = (...n) => fs.readFileSync(em(...n), 'utf8');
   try {

@@ -3,20 +3,21 @@ import { App } from '@capacitor/app';
 import { abrirCamera } from './camera.js';
 import * as avisos from './avisos.js';
 import * as bloqueio from './bloqueio.js';
+import { lerCodigo } from '../../src/renderer/pagamento.js';
 
 const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const I = {
   casa: svg('<path d="M4 10.500 12 4l8 6.500V20h-5.500v-6h-5v6H4z"/>'), predio: svg('<path d="M6 21V3.500h12V21M4 21h16M10.500 21v-3.500h3V21"/><path d="M9.500 7h.01M12 7h.01M14.500 7h.01M9.500 10.500h.01M12 10.500h.01M14.500 10.500h.01M9.500 14h.01M12 14h.01M14.500 14h.01" stroke-width="2"/>'),
   agenda: svg('<rect x="4" y="5" width="16" height="15.500" rx="2"/><path d="M4 9.500h16M8.500 3v4M15.500 3v4M12 13v2.500"/><path d="M12 13h.01" stroke-width="2.600"/>'), menu: svg('<path d="M4 6.500h16M4 12h16M4 17.500h16"/>'),
   sino: svg('<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 1.500h-15zM10 20.500a2.200 2.200 0 0 0 4 0"/>'), voltar: svg('<path d="m14.500 6-6 6 6 6"/>'), seta: svg('<path d="m9.500 6 6 6-6 6"/>'),
-  camera: svg('<path d="M3.500 8.500a2 2 0 0 1 2-2h2.200L9.300 4h5.400l1.600 2.500h2.200a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.600"/>'), papel: svg('<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>'), lixo: svg('<path d="M5 7h14M9.500 7V4.500h5V7M7 7l.8 13h8.400L17 7"/>'),
+  barras: svg('<path d="M4 6v12M7 6v12M10.500 6v12M13 6v12M16.500 6v12M20 6v12" stroke-width="1.900"/>'), camera: svg('<path d="M3.500 8.500a2 2 0 0 1 2-2h2.200L9.300 4h5.400l1.600 2.500h2.200a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.600"/>'), papel: svg('<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>'), lixo: svg('<path d="M5 7h14M9.500 7V4.500h5V7M7 7l.8 13h8.400L17 7"/>'),
 };
 
 export function criarTelas(T) {
-  const { E, state, gd, h, $main, $modal, brl, brl0, pct, fmtData, hojeISO, ctx, analisePadrao, imovel, go, commit, toast, msgErro, confirmar, field, inNum, vistas } = T;
+  const { E, state, gd, h, $main, $modal, brl, brl0, pct, fmtData, hojeISO, ctx, analisePadrao, imovel, go, commit, toast, msgErro, confirmar, field, inNum, vistas, X } = T;
   const $abas = document.getElementById('abas'), icone = (n, classe = 'icone') => h('span', { class: classe, html: I[n] });
   const ABAS = [['painel', 'Painel', 'casa'], ['imoveis', 'Imóveis', 'predio'], ['calendario', 'Agenda', 'agenda'], ['mais', 'Mais', 'menu']];
-  const DONA = { imovel: 'imoveis', documentos: 'imoveis', vendidos: 'imoveis', indices: 'mais', remessas: 'mais', config: 'mais', ligar: 'mais' }; // aba acesa em cada tela; as outras não mostram a barra
+  const DONA = { imovel: 'imoveis', documentos: 'imoveis', vendidos: 'imoveis', indices: 'mais', remessas: 'mais', imposto: 'mais', config: 'mais', ligar: 'mais' }; // aba acesa em cada tela; as outras não mostram a barra
   const api = window.api;
 
   // ---------- navegação ----------
@@ -88,15 +89,17 @@ export function criarTelas(T) {
   function painel() {
     const c = ctx(), hoje = c.hoje, lista = ativos(), al = E.alertas(state.data, c);
     if (!state.data.imoveis.length) return boasVindas();
-    const atrasadas = al.filter(x => x.dias < 0 && x.tipo === 'parcela'), perto = al.find(x => x.dias >= 0);
+    const atrasadas = al.filter(x => x.dias < 0 && x.tipo === 'parcela'), perto = al.find(x => x.dias >= 0 && x.tipo === 'parcela');
     const prox = E.fluxoMensal(state.data.imoveis, c, E.addMonths(hoje, 1), E.addMonths(hoje, 12)), analises = lista.map(p => [p, analisePadrao(p, c)]);
     const soma = (f) => analises.reduce((s, [, a]) => s + f(a), 0), esteMes = E.fluxoMensal(state.data.imoveis, c, hoje, hoje)[0] || { pago: 0, previsto: 0 };
-    const abrir = (l) => l.length === 1 && l[0].tipo === 'parcela' ? go('pagar', l[0].imovelId, l[0].parcela.id) : go('calendario');
+    const abrir = (l) => l.length > 1 ? go('calendario') : l[0].tipo === 'parcela' ? go('pagar', l[0].imovelId, l[0].parcela.id) : go('imovel', l[0].imovelId, { ir: 'analise', entrega: 'obra', aluguel: 'aluguel' }[l[0].tipo]);
+    const outros = al.filter(x => x.tipo !== 'parcela' && x !== perto).slice(0, 3);
     return [topo('Painel', `${E.fmtMes(hoje)} · ${lista.length} ${lista.length === 1 ? 'imóvel' : 'imóveis'}`, h('button', { class: 'redondo', 'aria-label': al.length ? `${al.length} aviso(s)` : 'Sem avisos', onclick: () => go('calendario') }, icone('sino'), al.length ? h('i', { class: 'ponto' }) : null)),
       corpo(cartaoVersao(true),
         atrasadas.length ? h('button', { class: 'cartao alerta', onclick: () => abrir(atrasadas) }, h('span', { class: 'entre' }, h('b', null, atrasadas.length === 1 ? '1 parcela em atraso' : `${atrasadas.length} parcelas em atraso`), etiqueta(atrasadas[0].dias === -1 ? 'há 1 dia' : `há ${-atrasadas[0].dias} dias`, 'vermelha')),
           h('span', null, atrasadas.length === 1 ? `${brl(atrasadas[0].valor)} · venceu ${atrasadas[0].data.slice(0, 7) === hoje ? `dia ${Number(atrasadas[0].data.slice(8))}` : `em ${fmtData(atrasadas[0].data)}`}` : `${brl(atrasadas.reduce((s, x) => s + x.valor, 0))} no total`)) : null,
         !atrasadas.length && perto ? h('button', { class: 'cartao aviso-perto', onclick: () => abrir([perto]) }, h('span', { class: 'entre' }, h('b', null, perto.titulo), etiqueta(E.textoDias(perto.dias), 'petroleo')), h('span', null, `${brl(perto.valor)} · ${perto.imovel}`)) : null,
+        outros.map(x => h('button', { class: 'cartao aviso-perto', onclick: () => abrir([x]) }, h('span', { class: 'entre' }, h('b', null, x.titulo), etiqueta(x.tipo === 'entrega' ? (x.dias < 0 ? 'Atrasada' : 'Prazo passou') : E.textoDias(x.dias), x.dias < 0 ? 'vermelha' : 'amarela')), h('span', null, [x.valor == null ? x.texto : brl(x.valor), x.imovel].join(' · ')))),
         valor('Próximo mês', brl(prox[0].previsto + prox[0].pago)),
         valor('Saldo devedor hoje', brl0(soma(a => a.saldoHoje))),
         analises.map(([p, a]) => cartaoImovel(p, a)),
@@ -119,18 +122,18 @@ export function criarTelas(T) {
     return [topo('Imóveis', `${l.length} em andamento`, null), corpo(l.map(([p, a]) => cartaoImovel(p, a)), !l.length ? h('p', { class: 'vazio' }, 'Nenhum imóvel em andamento.') : null,
       vendidos ? linha('Imóveis vendidos', () => go('vendidos'), { etiqueta: etiqueta(vendidos, 'cinza') }) : null, h('button', { class: 'btn largo', onclick: T.novoImovel }, '+ Adicionar imóvel'))];
   }
-  const SECOES = [['parcelas', 'Parcelas'], ['previsao', 'Previsão'], ['financiamento', 'Financiamento'], ['analise', 'Análise e venda'], ['documentos', 'Documentos'], ['custos', 'Custos extras'], ['contrato', 'Contrato']];
+  const SECOES = [['parcelas', 'Parcelas'], ['previsao', 'Previsão'], ['financiamento', 'Financiamento'], ['analise', 'Análise e venda'], ['obra', 'Obra e chaves'], ['aluguel', 'Aluguel'], ['documentos', 'Documentos'], ['custos', 'Custos extras'], ['contrato', 'Contrato']];
   function umImovel() {
     const p = imovel(state.view.id); if (!p) { state.view = { tipo: 'imoveis', id: null, aba: 'resumo' }; acompanhar(); return imoveis(); }
     const aba = state.view.aba || 'resumo', nome = p.nome || 'Sem nome';
     if (aba === 'parcelas') return parcelas(p);
     if (aba === 'documentos') return documentos(p);
     if (aba !== 'resumo') return [topo(SECOES.find(s => s[0] === aba)?.[1] || 'Imóvel', nome), h('div', { class: 'corpo page-body' }, vistas[aba](p))];
-    const c = ctx(), a = analisePadrao(p, c), atraso = abertas(p, c).filter(x => x.vence < hojeISO()).length, k = E.indexKey(p, 'obra'), indiceOk = !k || (state.data.indices[k] && !state.idx.erros[k]);
-    const etq = { parcelas: !p.parcelas.length ? etiqueta('Cadastrar', 'petroleo') : atraso ? etiqueta(atraso === 1 ? '1 em atraso' : `${atraso} em atraso`, 'vermelha') : etiqueta(a.vendido ? 'Vendido' : 'Em dia', a.vendido ? 'cinza' : 'verde'), previsao: a.vendido ? null : indiceOk ? etiqueta('Em dia') : etiqueta('Sem índice', 'amarela'), documentos: p.anexos?.length ? etiqueta(p.anexos.length, 'cinza') : null };
+    const c = ctx(), a = analisePadrao(p, c), atraso = abertas(p, c).filter(x => x.vence < hojeISO()).length, k = E.indexKey(p, 'obra'), ent = E.situacaoEntrega(p, c), indiceOk = !k || (state.data.indices[k] && !state.idx.erros[k]);
+    const etq = { parcelas: !p.parcelas.length ? etiqueta('Cadastrar', 'petroleo') : atraso ? etiqueta(atraso === 1 ? '1 em atraso' : `${atraso} em atraso`, 'vermelha') : etiqueta(a.vendido ? 'Vendido' : 'Em dia', a.vendido ? 'cinza' : 'verde'), previsao: a.vendido ? null : indiceOk ? etiqueta('Em dia') : etiqueta('Sem índice', 'amarela'), documentos: p.anexos?.length ? etiqueta(p.anexos.length, 'cinza') : null, obra: ent?.real ? etiqueta('Entregue') : ent?.emAtraso ? etiqueta('Atrasada', 'vermelha') : p.andamento?.length ? etiqueta(`${[...p.andamento].sort((x, y) => x.data.localeCompare(y.data)).at(-1).pct}%`, 'cinza') : null, aluguel: E.aluguelEmAberto(p, c) ? etiqueta('A receber', 'amarela') : null };
     return [topo(nome, onde(p) || 'Complete os dados em Contrato'), corpo(
       h('div', { class: 'cartao' }, h('span', { class: 'entre' }, h('span', { class: 'fraco' }, 'Já pago'), h('b', null, brl0(a.totalPagoParcelas))), barra(a.pctPago)),
-      SECOES.map(([s, t]) => linha(t, () => go('imovel', p.id, s), { etiqueta: etq[s] })))];
+      SECOES.map(([s, t]) => linha(t, () => go('imovel', p.id, s), { etiqueta: etq[s] })), p.parcelas.length ? h('button', { class: 'btn largo', onclick: () => X.pdfImovel(p) }, 'Relatório em PDF') : null)];
   }
   function parcelas(p) {
     const f = state.filtroCelular || 'abertas', c = ctx(), todas = E.calcularParcelas(p, c).map(par => ({ p, par, vence: E.dataVencimento(p, par.vencimento) }));
@@ -140,7 +143,7 @@ export function criarTelas(T) {
       l.length ? h('p', { class: 'fraco' }, `${l.length} parcela(s) · ${brl(soma)}`) : h('p', { class: 'vazio' }, 'Nenhuma parcela aqui.'),
       l.map(x => { const a = x.vence.slice(0, 4), t = a !== ano ? h('h2', { class: 'mes' }, ano = a) : null; return [t, linhaParcela(x)]; }),
       l.some(x => x.par.estimado && !x.par.pago) ? h('p', { class: 'fraco pequeno' }, '* Valor estimado: o índice do mês ainda não foi publicado.') : null,
-      h('div', { class: 'dois' }, h('button', { class: 'btn largo', onclick: () => T.modalParcela(p, null) }, '+ Parcela'), h('button', { class: 'btn largo', onclick: () => T.modalSerie(p) }, 'Gerar série')))];
+      h('div', { class: 'dois' }, h('button', { class: 'btn largo', onclick: () => T.modalParcela(p, null) }, '+ Parcela'), h('button', { class: 'btn largo', onclick: () => T.modalSerie(p) }, 'Gerar série')), f !== 'pagas' ? h('button', { class: 'btn largo', onclick: () => X.modalAntecipar(p) }, 'Antecipar parcelas') : null)];
   }
 
   // ---------- Pagar ----------
@@ -151,10 +154,11 @@ export function criarTelas(T) {
     if (rascunho?.id !== par.id) rascunho = { id: par.id, data: hojeISO(), valor: Math.round(par.valorCorrigido * 100) / 100 };
     const dt = h('input', { type: 'date', value: rascunho.data, onchange: (e) => { rascunho.data = e.target.value; } }), v = T.campoDinheiro(rascunho.valor), docs = (p.anexos || []).filter(a => a.parcelaId === par.id);
     v.addEventListener('input', () => { rascunho.valor = E.lerDinheiro(v.value); });
+    const conf = X.conferencia(p, par, v, dt, (n) => { rascunho.valor = n; }), codigo = h('div', { class: 'cartao' }, X.campoCodigo(p, par.id, (r) => { if (r.valor && !r.outroMes) { rascunho.valor = r.valor; T.render(); } }));
     const caixa = (rotulo, campo) => h('label', { class: 'cartao campo' }, h('span', { class: 'rotulo' }, rotulo), campo);
     return [topo('Pagar parcela', p.nome), h('div', { class: 'corpo com-rodape' },
       valor('Valor corrigido', brl(par.valorCorrigido), `${E.TIPOS_PARCELA[par.tipo]} · vence em ${fmtData(E.dataVencimento(p, par.vencimento))}${par.estimado ? ' · estimado' : ''}`),
-      caixa('Pago em', dt), caixa('Valor pago', h('span', { class: 'reais' }, 'R$ ', v)),
+      caixa('Pago em', dt), caixa('Valor do boleto', h('span', { class: 'reais' }, 'R$ ', v)), conf, codigo,
       docs.map(a => linhaDocumento(p, a)),
       h('button', { class: 'tracejado', onclick: () => go('documento', p.id, par.id) }, icone('camera'), h('b', null, 'Fotografar comprovante'), h('span', { class: 'fraco' }, 'ou escolher um arquivo')),
       h('button', { class: 'link', onclick: () => T.modalParcela(p, par) }, 'Editar parcela')),
@@ -169,7 +173,9 @@ export function criarTelas(T) {
   // ---------- Documentos ----------
   const linhaDocumento = (p, a) => h('div', { class: 'cartao linha documento' }, h('button', { class: 'cresce', onclick: () => verDocumento(p.id, a.arquivo) }, icone('papel'), h('span', null, a.nome, h('small', null, `${a.categoria || 'Documento'} · ${fmtData(a.data)}${api.temAqui(p.id, a.arquivo) ? '' : ' · no Drive'}`))),
     h('button', { class: 'redondo menor', 'aria-label': `Excluir ${a.nome}`, onclick: () => confirmar(`Excluir "${a.nome}"? O documento sai deste celular${gd.status?.conectado ? ', do Google Drive e do computador' : ''}.`, async () => { try { await api.removerAnexo(p.id, a.arquivo); p.anexos = p.anexos.filter(x => x.id !== a.id); commit(); } catch (e) { toast(msgErro(e)); } }) }, icone('lixo')));
-  const novoAnexo = (p, a, categoria, parcelaId) => (p.anexos ||= []).push({ id: E.novoId(), ...a, categoria, parcelaId: parcelaId || null, data: hojeISO() });
+  const novoAnexo = (p, a, categoria, parcelaId, ref) => (p.anexos ||= []).push({ id: E.novoId(), ...a, categoria, parcelaId: parcelaId || null, ...(ref ? { ref } : {}), data: hojeISO() });
+  /** Foto presa a um item da obra ou da vistoria. */
+  const fotografar = (p, ref, categoria) => go('documento', p.id, `ref:${categoria}:${ref}`);
   function documentos(p) {
     const l = [...(p.anexos || [])].sort((a, b) => b.data.localeCompare(a.data));
     return [topo('Documentos', p.nome), corpo(h('button', { class: 'tracejado', onclick: () => go('documento', p.id, '') }, icone('camera'), h('b', null, 'Fotografar documento'), h('span', { class: 'fraco' }, 'ou escolher um arquivo')), l.map(a => linhaDocumento(p, a)), !l.length ? h('p', { class: 'vazio' }, 'Boletos, comprovantes, contrato e notas ficam aqui.') : null)];
@@ -189,8 +195,8 @@ export function criarTelas(T) {
   let novoDoc = null; // { foto, url, arquivo }
   const soltarDoc = () => { if (novoDoc?.url) URL.revokeObjectURL(novoDoc.url); novoDoc = null; };
   function documento() {
-    const p = imovel(state.view.id), parcelaId = state.view.aba || null; if (!p) return painel();
-    const par = p.parcelas.find(x => x.id === parcelaId), tipo = h('select', { 'aria-label': 'Tipo' }, T.CATEGORIAS_ANEXO.map(x => h('option', { value: x, selected: x === (par ? 'Comprovante' : 'Boleto') }, x)));
+    const p = imovel(state.view.id), [, categoriaFoto, ref] = /^ref:([^:]+):(.+)$/.exec(state.view.aba || '') || [], parcelaId = ref ? null : state.view.aba || null; if (!p) return painel();
+    const par = p.parcelas.find(x => x.id === parcelaId), tipo = h('select', { 'aria-label': 'Tipo' }, T.CATEGORIAS_ANEXO.map(x => h('option', { value: x, selected: x === (categoriaFoto || (par ? 'Comprovante' : 'Boleto')) }, x)));
     const moldura = h('div', { class: 'moldura' }), quadro = h('div', { class: 'quadro' }, moldura, ['a', 'b', 'c', 'd'].map(x => h('i', { class: 'canto ' + x }))), acoes = h('div', { class: 'dois' }), salvar = grande('Salvar documento', () => guardar(), { disabled: true }), estado = h('div', { class: 'salvando', hidden: true, role: 'status' }, 'Salvando…', h('span', { class: 'barra-envio solta' }, h('i')));
     const fecharCamera = () => { camera?.fechar(); camera = null; };
     aposSair = () => { fecharCamera(); soltarDoc(); };
@@ -208,11 +214,32 @@ export function criarTelas(T) {
       if (!novoDoc) return;
       salvar.disabled = true; estado.hidden = false;
       const nome = novoDoc.nome || `${tipo.value.replace(/\s*\/\s*/g, ' e ')} ${new Date().toLocaleString('sv').slice(0, 16).replace(':', 'h')}.jpg`;
-      try { novoAnexo(p, await api.guardarDocumento(p.id, novoDoc.blob, nome), tipo.value, parcelaId); commit({ rerender: false }); toast('Documento salvo'); voltar(); }
+      try { novoAnexo(p, await api.guardarDocumento(p.id, novoDoc.blob, nome), tipo.value, parcelaId, ref); commit({ rerender: false }); toast('Documento salvo'); voltar(); }
       catch (e) { salvar.disabled = false; estado.hidden = true; toast(msgErro(e)); }
     }
     pintar(novoDoc ? 'pronta' : 'vazia');
-    return [topo('Novo documento', par ? `${E.TIPOS_PARCELA[par.tipo]} de ${E.fmtMes(par.vencimento)}` : 'Foto pela câmera'), corpo(quadro, acoes, h('label', { class: 'cartao campo' }, h('span', { class: 'rotulo' }, 'Tipo'), tipo), salvar, estado)];
+    return [topo(ref ? 'Nova foto' : 'Novo documento', ref ? categoriaFoto : par ? `${E.TIPOS_PARCELA[par.tipo]} de ${E.fmtMes(par.vencimento)}` : 'Foto pela câmera'), corpo(quadro, acoes, h('label', { class: 'cartao campo' }, h('span', { class: 'rotulo' }, 'Tipo'), tipo), salvar, estado)];
+  }
+
+  // ---------- Código do boleto ou Pix ----------
+  function codigo() {
+    const p = imovel(state.view.id), parId = state.view.aba, par = p?.parcelas.find(x => x.id === parId); if (!par) return painel();
+    const vence = E.dataVencimento(p, par.vencimento), dica = h('p', { class: 'fraco centro' }, 'Encha o quadro com o código de barras do boleto ou com o QR code do Pix. Se ficar pequeno, vire o boleto de lado.');
+    const quadro = h('div', { class: 'quadro qr-leitor codigo-leitor' }, h('div', { class: 'moldura vazia' }, h('button', { class: 'folha', onclick: () => ler() }, h('span', { class: 'chamada' }, icone('barras'), 'Toque para ler o código'))), ['a', 'b', 'c', 'd'].map(x => h('i', { class: 'canto ' + x }))), caixa = quadro.firstChild;
+    const fechar = () => { camera?.fechar(); camera = null; };
+    aposSair = fechar;
+    async function ler() {
+      const botao = caixa.firstChild; botao.hidden = true;
+      try {
+        const tela = state.view, c = await abrirCamera(caixa); if (state.view !== tela || !caixa.isConnected) return c.fechar(); camera = c;
+        c.lerPagamento((t) => lerCodigo(t, vence), (r) => {
+          fechar(); const g = X.guardarCodigo(p, parId, r.codigo); if (!g) return;
+          if (g.valor && !g.outroMes && rascunho?.id === parId) rascunho.valor = g.valor;
+          voltar(); toast(g.outroMes ? `Atenção: este boleto vence em ${fmtData(g.outroMes)}` : 'Código lido e guardado');
+        });
+      } catch (e) { botao.hidden = false; toast(msgErro(e)); }
+    }
+    return [topo('Ler código', `${E.TIPOS_PARCELA[par.tipo]} de ${E.fmtMes(par.vencimento)}`), corpo(quadro, dica)];
   }
 
   // ---------- Agenda ----------
@@ -232,7 +259,7 @@ export function criarTelas(T) {
     return [topo('Mais', null, null), corpo(
       cartaoVersao(false),
       s?.conectado ? linha('Sincronização', () => go('config'), { sub: 'Google Drive e computador', etiqueta: s.ultimoErro ? etiqueta('Com erro', 'vermelha') : T.envioPendente() ? etiqueta('Salvando', 'petroleo') : etiqueta('Em dia') }) : linha('Ligar ao computador', () => go('ligar'), { sub: 'Os mesmos imóveis nos dois' }),
-      linha('Remessas', () => go('remessas'), { sub: 'Euros enviados e cotação' }), linha('Índices', () => go('indices'), { etiqueta: state.idx.carregando ? etiqueta('Atualizando', 'petroleo') : erros ? etiqueta(`${erros} com erro`, 'amarela') : etiqueta('Em dia') }),
+      linha('Imposto de Renda', () => go('imposto'), { sub: 'Resumo do ano em PDF' }), linha('Remessas', () => go('remessas'), { sub: 'Euros enviados e cotação' }), linha('Índices', () => go('indices'), { etiqueta: state.idx.carregando ? etiqueta('Atualizando', 'petroleo') : erros ? etiqueta(`${erros} com erro`, 'amarela') : etiqueta('Em dia') }),
       linha('Imóveis vendidos', () => go('vendidos')), linha('Configurações', () => go('config'), { sub: 'Avisos, bloqueio e seus dados' }),
       linha('Levar vencimentos para a agenda', () => api.exportarAgenda(E.gerarICS(state.data, ctx())).catch(e => toast(msgErro(e))), { sub: 'Google Agenda ou Calendário' }), linha('Enviar comentário', T.modalComentario),
       h('p', { class: 'fraco pequeno centro' }, `Do Contrato à Chave ${state.versao || ''}`))];
@@ -279,6 +306,7 @@ export function criarTelas(T) {
       h('div', { class: 'cartao texto' }, h('h2', null, 'Bloqueio'), chave('Pedir digital, rosto ou senha', bloqueio.estaLigado(), async (e) => { const c = e.target, quer = c.checked; if (quer && !await bloqueio.disponivel()) { c.checked = false; return toast('Cadastre antes uma digital ou senha no celular'); } try { await bloqueio.ligar(quer); toast(quer ? 'Bloqueio ligado' : 'Bloqueio desligado'); } catch { c.checked = !quer; toast('Não foi possível confirmar'); } }, 'Ao abrir o app e depois de um minuto fora dele')),
       h('div', { class: 'cartao texto' }, h('h2', null, 'Atualizações'), h('p', null, `Versão instalada: ${state.versao || ''}`), chave('Avisar quando houver versão nova', st.atualizacoes?.avisar !== false, (e) => { (st.atualizacoes ||= {}).avisar = e.target.checked; st.atualizacoes.ignorada = null; commit(); }), h('button', { class: 'btn largo', onclick: () => buscarVersao(true) }, 'Verificar agora'), cartaoVersao(false)),
       h('div', { class: 'cartao texto' }, h('h2', null, 'Projeção e padrões'), h('div', { class: 'form' }, field('Método', T.inSelect(pj, 'modo', [['media12', 'Média dos últimos 12 meses'], ['fixa', 'Taxa anual fixa']])), field('Cenário', T.inSelect(pj, 'cenario', [['base', 'Base'], ['otimista', 'Otimista (metade)'], ['pessimista', 'Pessimista (1,5×)']])), pj.modo === 'fixa' ? ['CUB', 'INCC-DI', 'INCC-M', 'IPCA', 'IGPM', 'CDI'].map(k => field(`${k} (% ao ano)`, inNum(pj.taxasFixas, k, { step: 0.1 }))) : null, field('Corretagem na venda (%)', inNum(st, 'corretagemPct', { step: 0.5, min: 0 })))),
+      h('div', { class: 'cartao texto' }, h('h2', null, 'Imposto de Renda'), X.campoResidencia()),
       h('div', { class: 'cartao texto' }, h('h2', null, 'Seus dados'), h('p', null, 'Ficam na área privada do app neste celular. Se você desinstalar o app sem sincronizar, eles se perdem.'),
         h('button', { class: 'btn largo', onclick: () => api.exportar(state.data).catch(e => toast(msgErro(e))) }, 'Exportar cópia dos dados'), h('button', { class: 'btn largo', onclick: () => confirmar('Importar uma cópia troca todos os dados atuais. Continuar?', async () => { try { const d = await api.importar(state.data); if (d) { T.trocarNoLugar(state.data, d); commit({ checarIndices: true }); toast('Cópia importada'); } } catch (e) { toast(msgErro(e)); } }, 'Importar') }, 'Importar cópia'), h('p', { class: 'fraco pequeno' }, 'A cópia exportada leva os dados. Os documentos vão pela sincronização.')))];
   }
@@ -290,12 +318,12 @@ export function criarTelas(T) {
   }
 
   // ---------- desenhar ----------
-  const TELAS = { painel, imoveis, imovel: umImovel, pagar, documento, calendario: agenda, mais, config, ligar, indices: () => emprestada(vistas.indices(), 'Índices', 'Banco Central, CBIC e Mercado Bitcoin'), remessas: () => emprestada(vistas.remessas(), 'Remessas', 'Euros enviados e reais recebidos'), vendidos: () => emprestada(vistas.vendidos(), 'Imóveis vendidos') };
+  const TELAS = { painel, imoveis, imovel: umImovel, pagar, documento, codigo, calendario: agenda, mais, config, ligar, indices: () => emprestada(vistas.indices(), 'Índices', 'Banco Central, CBIC e Mercado Bitcoin'), remessas: () => emprestada(vistas.remessas(), 'Remessas', 'Euros enviados e reais recebidos'), vendidos: () => emprestada(vistas.vendidos(), 'Imóveis vendidos'), imposto: () => emprestada(vistas.imposto(), 'Imposto de Renda', state.data.settings.residencia === 'exterior' ? 'Para quem mora fora do Brasil' : 'Para quem mora no Brasil') };
   const telaAtual = () => (TELAS[state.view.tipo] || painel)();
   let ultima = '';
   function render() {
     const k = chaveDe(state.view);
-    if (k === ultima && ['documento', 'ligar'].includes(state.view.tipo) && $main.firstChild) return; // com a câmera aberta, a tela não é refeita por trás
+    if (k === ultima && ['documento', 'ligar', 'codigo'].includes(state.view.tipo) && $main.firstChild) return; // com a câmera aberta, a tela não é refeita por trás
     aposSair?.(); aposSair = null; T.destruirGraficos();
     acompanhar();
     const mesma = k === ultima, y = $main.scrollTop, nos = telaAtual();
@@ -324,5 +352,5 @@ export function criarTelas(T) {
     reagendar();
     await buscarVersao();
   }
-  return { render, pronto, pintarIndices: () => { if (state.view.tipo === 'mais') T.render(); }, recebeu: () => reagendar() };
+  return { render, pronto, fotografar, pintarIndices: () => { if (state.view.tipo === 'mais') T.render(); }, recebeu: () => reagendar() };
 }

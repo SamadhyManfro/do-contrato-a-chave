@@ -15,7 +15,8 @@ const indice = (v) => INDICES[v] || texto(v);
 
 const CONTRATO = [['nome', 'Nome', texto], ['unidade', 'Unidade', texto], ['construtora', 'Construtora', texto], ['cidade', 'Cidade', texto], ['uf', 'Estado', texto], ['dataContrato', 'Data do contrato', dia],
   ['valorTotal', 'Valor do contrato', brl], ['diaVencimento', 'Dia do vencimento', texto], ['indiceObra', 'Índice da obra', indice], ['cubProjeto', 'Projeto do CUB', texto], ['cubDesoneracao', 'Desoneração do CUB', texto],
-  ['mesBase', 'Mês-base do índice', mes], ['defasagem', 'Defasagem do índice (meses)', texto], ['semDeflacao', 'Não aplicar deflação', simNao], ['dataChaves', 'Mês das chaves', mes], ['indicePosChaves', 'Índice após as chaves', indice], ['jurosPosChaves', 'Juros após as chaves (% ao mês)', texto]];
+  ['mesBase', 'Mês-base do índice', mes], ['defasagem', 'Defasagem do índice (meses)', texto], ['semDeflacao', 'Não aplicar deflação', simNao], ['dataChaves', 'Mês das chaves', mes], ['indicePosChaves', 'Índice após as chaves', indice], ['jurosPosChaves', 'Juros após as chaves (% ao mês)', texto], ['multaAtraso', 'Multa por atraso (%)', texto], ['jurosAtraso', 'Juros por atraso (% ao mês)', texto]];
+const ALUGUEL = [['tipo', 'tipo', v => ({ mensal: 'contrato mensal', temporada: 'temporada' })[v] || 'não alugado'], ['valor', 'valor', brl], ['dia', 'dia do pagamento', texto], ['inicio', 'início', dia], ['fim', 'fim', dia], ['indice', 'reajuste', indice], ['taxaPct', 'taxa (%)', texto], ['inquilino', 'inquilino', texto]];
 const VENDA = [['data', 'data', dia], ['valor', 'valor', brl], ['corretagem', 'corretagem', brl], ['outrosCustos', 'outros custos', brl], ['saldoQuitado', 'saldo quitado', brl], ['ir', 'imposto de renda', brl]];
 
 const igual = (a, b) => (nada(a) && nada(b)) || (typeof a === 'boolean' || typeof b === 'boolean' ? !!a === !!b : String(a ?? '') === String(b ?? ''));
@@ -65,6 +66,21 @@ function mudancasImovel(a, b) {
   if (!va && vb) out.push(`Imóvel vendido em ${dia(vb.data)} por ${brl(vb.valor)}`);
   else if (va && !vb) out.push('Venda desfeita');
   else if (va && vb) { const c = campos(va, vb, VENDA); if (c.length) out.push(`Venda alterada: ${c.join('; ')}`); }
+  const en = campos(a.entrega, b.entrega, [['prevista', 'prazo no contrato', dia], ['tolerancia', 'tolerância (dias)', texto], ['real', 'chaves recebidas', dia]]);
+  if (en.length) out.push(`Entrega das chaves: ${en.join('; ')}`);
+  const ob = comparar(a.andamento, b.andamento);
+  out.push(...ob.novos.map(x => `Andamento da obra: ${x.pct}% em ${dia(x.data)}`), ...ob.saiu.map(x => `Andamento da obra excluído: ${x.pct}% em ${dia(x.data)}`));
+  const vi = comparar(a.vistoria?.itens, b.vistoria?.itens);
+  if (!a.vistoria && b.vistoria) out.push(`Vistoria criada: ${b.vistoria.itens.length} itens para conferir`);
+  else if (a.vistoria && !b.vistoria) out.push('Vistoria apagada');
+  else for (const [x, y] of vi.ficou) {
+    if (x.estado !== y.estado && y.estado === 'defeito') out.push(`Vistoria, defeito em ${y.comodo}: ${y.item}`);
+    else if (!x.resolvido && y.resolvido) out.push(`Vistoria, consertado em ${y.comodo}: ${y.item}`);
+  }
+  const al = campos(a.aluguel, b.aluguel, ALUGUEL).filter(() => a.aluguel?.tipo || b.aluguel?.tipo);
+  if (al.length) out.push(`Aluguel: ${al.join('; ')}`);
+  const rc = comparar(a.recebimentos, b.recebimentos);
+  out.push(...rc.novos.map(x => `Aluguel recebido: ${brl(x.valor)} em ${dia(x.data)}`), ...rc.saiu.map(x => `Recebimento de aluguel excluído: ${brl(x.valor)} de ${dia(x.data)}`));
   const an = comparar(a.anexos, b.anexos);
   out.push(...an.novos.map(x => `Documento anexado: ${x.nome}`), ...an.saiu.map(x => `Documento removido: ${x.nome}`));
   return out.length > MAX_LINHAS ? [...out.slice(0, MAX_LINHAS - 1), `E mais ${out.length - MAX_LINHAS + 1} alterações`] : out;

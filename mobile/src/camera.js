@@ -1,5 +1,6 @@
 // Câmera dentro da moldura do app: foto de documentos e leitura do QR code que liga ao computador.
 import jsQR from 'jsqr';
+import { lerImagem } from './barras.js';
 
 /** Abre a câmera de trás dentro de `caixa`. Devolve { foto, lerQR, fechar }. */
 export async function abrirCamera(caixa) {
@@ -22,6 +23,18 @@ export async function abrirCamera(caixa) {
   return {
     fechar,
     foto: () => new Promise((ok, falha) => { const r = recorte(2560); if (!r) return falha(new Error('A câmera ainda está abrindo')); r.c.toBlob(b => b ? ok(b) : falha(new Error('Não foi possível tirar a foto')), 'image/jpeg', .86); }),
+    /** Boleto (código de barras) ou Pix (QR code). `aceitar` devolve null quando o que foi lido não serve. */
+    lerPagamento: (aceitar, aoAchar) => {
+      const olhar = () => {
+        if (!aberta) return;
+        const p = recorte(720), d = p?.g.getImageData(0, 0, p.c.width, p.c.height), q = d && jsQR(d.data, d.width, d.height, { inversionAttempts: 'dontInvert' });
+        let r = q?.data ? aceitar(q.data) : null;
+        if (!r) { const g = recorte(1920); r = g && lerImagem(g.g.getImageData(0, 0, g.c.width, g.c.height), aceitar); }
+        if (r) return aoAchar(r);
+        setTimeout(olhar, 150);
+      };
+      olhar();
+    },
     lerQR: (aoAchar) => { const olhar = () => { if (!aberta) return; const r = recorte(720), d = r?.g.getImageData(0, 0, r.c.width, r.c.height), q = d && jsQR(d.data, d.width, d.height, { inversionAttempts: 'dontInvert' }); if (q?.data && aoAchar(q.data) !== false) return; setTimeout(olhar, 180); }; olhar(); },
   };
 }

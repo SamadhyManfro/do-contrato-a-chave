@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('api', {
   abrirPasta: () => ipcRenderer.invoke('dados:abrirPasta'),
   exportar: (dados) => ipcRenderer.invoke('dados:exportar', dados),
   exportarCsv: (nome, csv) => ipcRenderer.invoke('dados:exportarCsv', nome, csv),
+  salvarPdf: (nome, bytes) => ipcRenderer.invoke('relatorio:salvar', nome, bytes),
+  copiar: (texto) => ipcRenderer.invoke('app:copiar', texto),
   importar: () => ipcRenderer.invoke('dados:importar'),
   copias: {
     escolherPasta: () => ipcRenderer.invoke('copias:escolherPasta'),
@@ -41,6 +43,7 @@ contextBridge.exposeInMainWorld('api', {
   exportarAgenda: (ics) => ipcRenderer.invoke('agenda:exportar', ics),
   anexar: (imovelId) => ipcRenderer.invoke('anexos:adicionar', imovelId),
   abrirAnexo: (imovelId, arquivo) => ipcRenderer.invoke('anexos:abrir', imovelId, arquivo),
+  imagem: (imovelId, arquivo) => ipcRenderer.invoke('anexos:imagem', imovelId, arquivo),
   removerAnexo: (imovelId, arquivo) => ipcRenderer.invoke('anexos:remover', imovelId, arquivo),
   notificar: (titulo, corpo) => ipcRenderer.invoke('alertas:notificar', titulo, corpo),
   inicioAuto: (ligar) => ipcRenderer.invoke('app:inicioAuto', ligar),

@@ -98,3 +98,10 @@ summary { cursor: pointer; list-style: none; display: flex; align-items: center;
 .relogio b { display: block; font-size: 58px; font-weight: 400; letter-spacing: -.01em; } .relogio span { font-size: 17px; }
 .bloqueio button { margin-top: auto; display: grid; justify-items: center; gap: 12px; padding: 14px; border: 0; background: none; font-size: 17px; font-weight: 500; } .bloqueio svg { width: 62px; height: 62px; color: #48def5; filter: drop-shadow(0 0 9px rgba(63, 224, 245, .6)); } .bloqueio p { min-height: 22px; margin: 6px 0 0; color: var(--text-2); font-size: 15px; }
 @media (prefers-reduced-motion: reduce) { .movel * { transition: none !important; } }
+
+/* código de pagamento, obra e vistoria */
+.movel .quadro.codigo-leitor { width: min(90vw, 420px, 56dvh); } .movel .codigo code { display: block; padding: 10px 12px; font-size: 13px; border-radius: 10px; user-select: text; -webkit-user-select: text; }
+.movel .conferencia:empty { display: none; } .movel .conferencia { display: grid; gap: 10px; } .movel .conferencia .note { margin: 0; } .movel .conferencia p { margin: 0; }
+.movel .item-topo { flex-wrap: wrap; } .movel .item-topo .segmented { width: 180px; } .movel .mini-foto { width: 76px; height: 76px; border-radius: 10px; }
+.movel .item-topo .btn, .movel .fotos .btn { min-height: 40px; } .movel .comodo { padding: 14px 0; } .movel .comodo summary { gap: 8px; justify-content: flex-start; } .movel .comodo summary::after { margin-left: auto; }
+.movel .defeito input[type=text] { min-height: 46px; padding: 10px 12px; border-radius: 10px; font-size: 16px; } .movel .note .link { min-height: 0; } .movel .card .kv + * { margin-top: 14px; } .movel .page-body details.card > summary { font-size: 15px; }

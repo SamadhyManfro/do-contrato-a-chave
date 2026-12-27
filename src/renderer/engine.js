@@ -177,7 +177,7 @@ export function criarContexto(data, config = {}) {
     return niveis[key];
   };
   const hojeData = cfg.hojeData || (cfg.hoje ? `${cfg.hoje}-01` : dataISO());
-  return { get, hoje: cfg.hoje || hojeData.slice(0, 7), hojeData, cfg };
+  return { get, hoje: cfg.hoje || hojeData.slice(0, 7), hojeData, cfg, residencia: data.settings?.residencia || 'brasil' };
 }
 
 // ---------- correção de parcelas ----------
@@ -371,24 +371,29 @@ export function analisar(p, ctx, opts = {}) {
     valorVenda: valorMercado, corretagem, saldoQuitado, parcelasPagas: totalPagoParcelas - encargosPagos, dataVenda: fim,
     isencao: vendido ? v.isencao : opts.isencao,
     valorReinvestido: vendido ? v.valorReinvestido : opts.valorReinvestido,
+    residencia: (vendido && v.residencia) || ctx.residencia,
   });
   const irInformado = vendido && v.ir != null && v.ir !== '';
   const ir = irInformado ? Number(v.ir) : irEstimado.imposto;
   const recebidoLiquido = valorMercado - corretagem - custosVenda - ir - saldoQuitado;
 
   const investido = totalPagoParcelas + custos;
-  const lucro = recebidoLiquido - investido;
+  // aluguéis que entraram até a data final, já sem taxas e imposto
+  const entradas = (p.recebimentos || []).filter(r => r.data <= fim).map(r => ({ data: r.data, valor: liquidoAluguel(r) }));
+  const aluguel = entradas.reduce((s, r) => s + r.valor, 0), retorno = recebidoLiquido + aluguel;
+  const lucro = retorno - investido;
 
   const fluxos = [
     ...pagas.map(x => ({ data: x.pago.data || dataDeMes(x.vencimento), valor: -x.valorEfetivo })),
     ...(p.custos || []).map(c => ({ data: c.data, valor: -Number(c.valor || 0) })),
+    ...entradas,
     { data: fim, valor: recebidoLiquido },
   ];
   const tir = xirr(fluxos);
 
   // comparação CDI: cada desembolso aplicado no CDI até a data final
   const cdi = ctx.get('CDI');
-  const saidas = fluxos.filter(f => f.valor < 0);
+  const saidas = fluxos.filter(f => f.valor < 0 && !entradas.includes(f));
   let cdiBruto = 0, cdiLiquido = 0;
   for (const f of saidas) {
     const m = f.data.slice(0, 7);
@@ -433,12 +438,12 @@ export function analisar(p, ctx, opts = {}) {
     correcaoPaga: totalPagoParcelas - totalBasePago,
     custos, investido,
     totalPrevistoRestante, saldoHoje,
-    valorMercado, corretagem, custosVenda, ir, irEstimado, irInformado, saldoQuitado, recebidoLiquido,
+    valorMercado, corretagem, custosVenda, ir, irEstimado, irInformado, saldoQuitado, recebidoLiquido, aluguel, retorno,
     lucro, roi: investido ? lucro / investido : null,
     tir, cdiBruto, cdiLiquido,
     euro: moedas.EUR?.valor ?? null, bitcoin: moedas.BTC?.valor ?? null,
-    vsCdi: recebidoLiquido - cdiLiquido,
-    emEuro: resultadoEuro(saidas, recebidoLiquido, fim, ctx.get('EUR'), (opts.remessas || []).filter(r => r.imovelId === p.id)),
+    vsCdi: retorno - cdiLiquido,
+    emEuro: resultadoEuro(saidas, recebidoLiquido, fim, ctx.get('EUR'), (opts.remessas || []).filter(r => r.imovelId === p.id), entradas),
     pctPago: (totalPagoParcelas + totalPrevistoRestante) ? totalPagoParcelas / (totalPagoParcelas + totalPrevistoRestante) : 0,
     parcelasPagas: pagas.length, parcelasTotal: parcelas.length,
     serie,
@@ -446,8 +451,9 @@ export function analisar(p, ctx, opts = {}) {
 }
 
 // ---------- imposto de renda sobre ganho de capital ----------
-// Pessoa física residente no Brasil. Lei 13.259/2016 (alíquotas), Lei 11.196/2005 arts. 39 e 40
-// (reinvestimento em 180 dias e fatores de redução), isenção do único imóvel até R$ 440 mil.
+// Pessoa física. Lei 13.259/2016 (alíquotas), Lei 11.196/2005 arts. 39 e 40 (reinvestimento em 180 dias e fatores de
+// redução), isenção do único imóvel até R$ 440 mil. Quem mora fora do Brasil não tem isenções nem reduções e paga no
+// dia da venda: IN SRF 208/2002, arts. 26 (§ 5º) e 27.
 export const LIMITE_IMOVEL_UNICO = 440000;
 const FAIXAS_IR = [[5e6, 0.15], [10e6, 0.175], [30e6, 0.2], [Infinity, 0.225]];
 const CUSTOS_NO_IR = ['ITBI', 'Escritura', 'Registro em cartório', 'Corretagem na compra', 'Reforma / acabamento'];
@@ -480,15 +486,18 @@ export function prazoDARF(dataVenda) {
   return d;
 }
 
-export function calcularIR(p, { valorVenda, corretagem = 0, saldoQuitado = 0, parcelasPagas = 0, dataVenda, isencao, valorReinvestido }) {
+export function calcularIR(p, { valorVenda, corretagem = 0, saldoQuitado = 0, parcelasPagas = 0, dataVenda, isencao, valorReinvestido, residencia }) {
+  const fora = residencia === 'exterior';
   const custosDedutiveis = (p.custos || []).filter(c => custoEntraNoIR(c) && c.data <= dataVenda).reduce((s, c) => s + Number(c.valor || 0), 0);
   const custoAquisicao = parcelasPagas + saldoQuitado + custosDedutiveis;
   const valorLiquido = valorVenda - corretagem;
   const ganhoBruto = Math.max(0, valorLiquido - custoAquisicao);
-  const fator = fatorReducao((p.dataContrato || dataVenda).slice(0, 7), dataVenda.slice(0, 7));
+  const fator = fora ? 1 : fatorReducao((p.dataContrato || dataVenda).slice(0, 7), dataVenda.slice(0, 7));
   const ganhoReduzido = ganhoBruto * fator;
   let fracaoIsenta = 0, aviso = '';
-  if (isencao === 'unico') {
+  if (fora) {
+    if (isencao) aviso = 'A isenção escolhida não entrou na conta: ela é só para quem mora no Brasil.';
+  } else if (isencao === 'unico') {
     if (valorVenda <= LIMITE_IMOVEL_UNICO) fracaoIsenta = 1;
     else aviso = 'A isenção de único imóvel não se aplica: a venda passa de R$ 440 mil.';
   } else if (isencao === 'reinvestimento') {
@@ -501,7 +510,7 @@ export function calcularIR(p, { valorVenda, corretagem = 0, saldoQuitado = 0, pa
   return {
     custosDedutiveis, custoAquisicao, valorLiquido, ganhoBruto, fator, ganhoReduzido, fracaoIsenta, baseCalculo,
     imposto: impostoProgressivo(baseCalculo), semIsencao, aviso,
-    vencimento: prazoDARF(dataVenda), prazoReinvestir: addDias(dataVenda, 180),
+    fora, vencimento: fora ? dataVenda : prazoDARF(dataVenda), prazoReinvestir: addDias(dataVenda, 180),
   };
 }
 
@@ -621,7 +630,51 @@ export function alertas(data, ctx) {
       if (!a.irInformado && a.ir > 0 && dias <= 60) out.push({ tipo: 'ir', imovelId: p.id, imovel: p.nome, titulo: 'IR sobre a venda (DARF)', data: a.irEstimado.vencimento, dias, valor: a.ir, estimado: true });
     }
   }
+  for (const p of data.imoveis || []) {
+    const e = situacaoEntrega(p, ctx);
+    if (e?.passou) out.push({ tipo: 'entrega', imovelId: p.id, imovel: p.nome, titulo: 'Entrega das chaves', data: e.limite, dias: e.emAtraso ? -e.diasAtraso : diasEntre(ctx.hojeData, e.limite), valor: null, estimado: false,
+      texto: e.emAtraso ? `passou do limite há ${e.diasAtraso} dias` : 'prazo do contrato já passou' });
+    const mes = aluguelEmAberto(p, ctx);
+    if (mes) out.push({ tipo: 'aluguel', imovelId: p.id, imovel: p.nome, titulo: `Aluguel de ${fmtMes(mes.mes)} a receber`, data: mes.data, dias: diasEntre(ctx.hojeData, mes.data), valor: mes.valor, estimado: false });
+  }
   return out.sort((a, b) => a.data.localeCompare(b.data));
+}
+
+// ---------- entrega das chaves ----------
+/** Lei 13.786/2018 (art. 43-A da Lei 4.591): até 180 dias de tolerância, se o contrato previr; depois, 1% do valor pago por mês. */
+export function situacaoEntrega(p, ctx) {
+  const e = p.entrega || {};
+  if (!p.dataChaves && !e.prevista) return null;
+  const prevista = e.prevista || addDias(`${addMonths(p.dataChaves, 1)}-01`, -1);
+  const tolerancia = e.tolerancia === '' || e.tolerancia == null ? 180 : Math.max(0, Number(e.tolerancia) || 0), limite = addDias(prevista, tolerancia);
+  const vendido = !!p.venda?.data && p.venda.data <= ctx.hojeData, ate = e.real || ctx.hojeData, diasAtraso = Math.max(0, diasEntre(limite, ate)), emAtraso = !vendido && diasAtraso > 0;
+  const pago = (p.parcelas || []).filter(x => x.pago && x.origem !== 'financiamento' && (x.pago.data || '') <= ate).reduce((s, x) => s + Number(x.pago.valor || 0), 0);
+  return { prevista, tolerancia, limite, real: e.real || null, passou: !vendido && !e.real && ctx.hojeData > prevista, emAtraso, diasAtraso: emAtraso ? diasAtraso : 0, pago, indenizacao: emAtraso ? pago * 0.01 * diasAtraso / 30 : 0 };
+}
+
+// ---------- aluguel ----------
+export const liquidoAluguel = (r) => Number(r.valor || 0) - Number(r.taxas || 0) - Number(r.imposto || 0);
+const contratoVale = (a, mes) => a?.tipo === 'mensal' && Number(a.valor) > 0 && !!a.inicio && a.inicio.slice(0, 7) <= mes && (!a.fim || a.fim.slice(0, 7) >= mes);
+/** Aluguel mensal no mês pedido: reajusta a cada 12 meses pela variação do índice nos 12 meses anteriores (índice do mês anterior). */
+export function valorAluguel(p, ctx, mes) {
+  const a = p.aluguel;
+  if (!contratoVale(a, mes)) return null;
+  const ini = a.inicio.slice(0, 7), anos = Math.floor(monthDiff(ini, mes) / 12);
+  if (!a.indice || a.indice === 'NENHUM' || !anos) return { valor: Number(a.valor), estimado: false, reajustes: anos };
+  const n = ctx.get(a.indice), ate = addMonths(ini, anos * 12 - 1);
+  return { valor: Number(a.valor) * Math.max(1, n.nivel(ate) / n.nivel(addMonths(ini, -1))), estimado: n.estimado(ate), reajustes: anos };
+}
+/** O mês mais antigo (até três atrás) do contrato mensal que já venceu e ainda não tem recebimento anotado. */
+export function aluguelEmAberto(p, ctx) {
+  const a = p.aluguel;
+  if (a?.tipo !== 'mensal') return null;
+  for (let i = -3; i <= 0; i++) {
+    const mes = addMonths(ctx.hoje, i), v = valorAluguel(p, ctx, mes);
+    if (!v || (p.venda?.data && p.venda.data.slice(0, 7) <= mes)) continue;
+    const data = dataVencimento({ diaVencimento: a.dia }, mes);
+    if (data < ctx.hojeData && data >= a.inicio && !(p.recebimentos || []).some(r => (r.mes || r.data.slice(0, 7)) === mes)) return { mes, data, valor: v.valor };
+  }
+  return null;
 }
 
 export function textoDias(d) {
@@ -695,6 +748,7 @@ export function indicesNecessarios(data) {
   const set = new Set(['CDI', 'TR', 'TXIMOB', 'EUR', 'BTC']);
   for (const p of data.imoveis || []) {
     for (const f of ['obra', 'pos']) { const k = indexKey(p, f); if (k) set.add(k); }
+    if (INDICES_BCB[p.aluguel?.indice]) set.add(p.aluguel.indice);
   }
   return [...set];
 }
@@ -755,7 +809,7 @@ export function resumoRemessas(data) {
  * mais nova, recebidas até o mês do pagamento); o que elas não cobrem usa a cotação do mês do Banco Central.
  * O lucro é separado em duas partes: o que veio do imóvel (à sua cotação média) e o que veio do câmbio.
  */
-export function resultadoEuro(saidas, recebido, fim, nivelEur, remessas) {
+export function resultadoEuro(saidas, recebido, fim, nivelEur, remessas, entradas = []) {
   if (!saidas.length || !nivelEur.primeiro) return null;
   const mes = (d) => d.slice(0, 7);
   const saldo = remessas.map(r => ({ mes: mes(r.data), data: r.data, brl: Number(r.brl || 0), cotacao: Number(r.brl || 0) / Number(r.eur || 0) }))
@@ -779,10 +833,12 @@ export function resultadoEuro(saidas, recebido, fim, nivelEur, remessas) {
     fluxos.push({ data: f.data, valor: -eur });
   }
   const cotacaoFim = nivelEur.nivel(mes(fim)), cotacaoMedia = investidoBrl / investido;
-  const recebidoEur = recebido / cotacaoFim, lucro = recebidoEur - investido;
-  const doImovel = (recebido - investidoBrl) / cotacaoMedia;
+  if (entradas.some(r => mes(r.data) < nivelEur.primeiro)) return null;
+  const alugueis = entradas.map(r => ({ data: r.data, valor: r.valor / nivelEur.nivel(mes(r.data)) })), aluguel = alugueis.reduce((s, r) => s + r.valor, 0);
+  const recebidoEur = recebido / cotacaoFim, lucro = recebidoEur + aluguel - investido;
+  const doImovel = (recebido + entradas.reduce((s, r) => s + r.valor, 0) - investidoBrl) / cotacaoMedia;
   return {
-    investido, recebido: recebidoEur, lucro, roi: lucro / investido, tir: xirr([...fluxos, { data: fim, valor: recebidoEur }]),
+    investido, recebido: recebidoEur, lucro, roi: lucro / investido, tir: xirr([...fluxos, ...alugueis, { data: fim, valor: recebidoEur }]), aluguel,
     doImovel, doCambio: lucro - doImovel, cotacaoMedia, cotacaoFim, coberto, pctCoberto: coberto / investidoBrl,
   };
 }

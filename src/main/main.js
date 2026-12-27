@@ -632,10 +632,13 @@ app.on('quit', () => {
   const exe = process.env.PORTABLE_EXECUTABLE_FILE;
   if (!trocando && PORTATIL_DIR && atualizador.precisaNomear(exe)) atualizador.abrir(process.execPath, [`--esperar=${process.pid}`, `--nomear=${exe}`]);
 });
-/** Depois de abrir: guarda o .exe antigo, passa o "abrir com o Windows" para o novo e apaga sobras de download. */
+/** Depois de abrir: apaga o .exe da versão anterior, passa o "abrir com o Windows" para o novo e apaga sobras de download. */
 async function concluirAtualizacao() {
   setTimeout(() => { if (!atualizando) atualizador.limparSobras(PORTATIL_DIR, PASTA_ATUALIZACAO); }, 15000).unref();
   const antigo = argumento('atualizado-de'), atual = process.env.PORTABLE_EXECUTABLE_FILE;
+  // a versão anterior copia os dados logo antes de trocar: é a marca de que o app acabou de se atualizar
+  let inicio = 0; try { inicio = fs.statSync(path.join(BACKUP_DIR, `antes-da-${app.getVersion()}.json`)).mtimeMs; } catch { /* aberto normalmente */ }
+  if (inicio && Date.now() - inicio < 3600e3) await atualizador.apagarAnterior(atual, inicio);
   if (!antigo || !atual) return;
   if (!SMOKE_DIR && app.getLoginItemSettings({ path: antigo, args: [] }).openAtLogin) app.setLoginItemSettings({ ...itemLogin, openAtLogin: true });
   await atualizador.guardarAntigo(antigo, atual);
@@ -761,6 +764,20 @@ ipcMain.handle('dados:exportarCsv', async (e, nome, csv) => {
   return filePath;
 });
 
+// o PDF é montado na janela (src/renderer/pdf.js); aqui só se escolhe onde gravar
+ipcMain.handle('relatorio:salvar', async (e, nome, bytes) => {
+  const pdf = Buffer.from(bytes || []);
+  if (pdf.subarray(0, 5).toString('latin1') !== '%PDF-') throw new Error('O relatório veio incompleto');
+  const { canceled, filePath } = SMOKE_DIR ? { filePath: path.join(SMOKE_DIR, 'relatorio.pdf') } : await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender), {
+    title: 'Salvar relatório', defaultPath: String(nome).replace(/[\\/:*?"<>|]+/g, ' '), filters: [{ name: 'PDF', extensions: ['pdf'] }],
+  });
+  if (canceled || !filePath) return false;
+  fs.writeFileSync(filePath, pdf);
+  if (!SMOKE_DIR) shell.openPath(filePath);
+  return filePath;
+});
+ipcMain.handle('app:copiar', (_e, texto) => { const t = String(texto).slice(0, 5000); if (SMOKE_DIR) fs.writeFileSync(path.join(SMOKE_DIR, 'copiado.txt'), t); else clipboard.writeText(t); });
+
 ipcMain.handle('dados:importar', async (e) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   const { canceled, filePaths } = SMOKE_DIR ? { filePaths: [process.env.SMOKE_IMPORTAR || path.join(SMOKE_DIR, 'export', 'backup.json')] } : await dialog.showOpenDialog(win, {
@@ -816,6 +833,11 @@ ipcMain.handle('anexos:abrir', async (_e, imovelId, arquivo) => {
   if (SMOKE_DIR) return; // no teste não abre o leitor de PDF
   const erro = await shell.openPath(alvo);
   if (erro) throw new Error(erro);
+});
+/** Foto para mostrar na tela ou pôr no relatório. */
+ipcMain.handle('anexos:imagem', (_e, imovelId, arquivo) => {
+  const alvo = anexos.caminho(imovelId, arquivo), tipo = { '.jpg': 'jpeg', '.jpeg': 'jpeg', '.png': 'png', '.webp': 'webp' }[path.extname(arquivo).toLowerCase()];
+  return tipo && fs.existsSync(alvo) ? `data:image/${tipo};base64,${fs.readFileSync(alvo).toString('base64')}` : null;
 });
 /** Tira o documento deste computador (vai para a Lixeira do Windows) e anota para sair também da pasta de backup. */
 async function excluirDaqui(imovelId, arquivo) {

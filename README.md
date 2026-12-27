@@ -12,7 +12,7 @@ Na página [Releases](https://github.com/SamadhyManfro/do-contrato-a-chave/relea
 
 **Pasta portátil:** descompacte o .zip numa pasta (pode ser dentro do Google Drive) e abra `Do Contrato à Chave.exe`. Os dados ficam em `Do Contrato a Chave - dados`, dentro da mesma pasta. Para atualizar, descompacte a versão nova por cima, sem apagar a pasta de dados.
 
-**Atualização automática (a partir da 0.9.5):** quando sai uma versão nova, o app mostra **Ver novidades** e **Atualizar**. O segundo baixa o arquivo dos Releases deste projeto, confere o SHA-256 publicado pelo GitHub, guarda uma cópia dos dados em `backups` e reabre o app atualizado. No arquivo único, o .exe anterior vai para a pasta `Versoes antigas`.
+**Atualização automática (a partir da 0.9.5):** quando sai uma versão nova, o app mostra **Ver novidades** e **Atualizar**. O segundo baixa o arquivo dos Releases deste projeto, confere o SHA-256 publicado pelo GitHub, guarda uma cópia dos dados em `backups` e reabre o app atualizado. No arquivo único, o .exe anterior é apagado depois que a versão nova abrir.
 
 O arquivo único e a pasta portátil abrem **os mesmos dados**: se não houver dados ao lado do programa, ele procura nas duas pastas acima e depois na última pasta usada neste computador. Configurações mostra qual pasta está em uso.
 
@@ -26,6 +26,7 @@ Na primeira vez, o Windows pode avisar "O Windows protegeu o computador", porque
 Baixe `DoContratoAChave-<versão>.apk` na página [Releases](https://github.com/SamadhyManfro/do-contrato-a-chave/releases) pelo próprio celular e abra o arquivo. O app não está na Play Store, então o Android pede para permitir a instalação por essa fonte. Funciona do Android 8 em diante. Quando sai uma versão nova, o app avisa e o botão **Atualizar** baixa o arquivo dos Releases, confere o SHA-256 e abre a instalação do Android. A versão nova substitui a antiga e mantém os dados. Na primeira vez, o Android pede para permitir a instalação por este app.
 
 - **Dar baixa** nas parcelas e ver a agenda, a previsão, o financiamento e a análise de venda.
+- **Ler o código** de barras do boleto ou o QR code do Pix e copiar para o app do banco.
 - **Fotografar** boletos e comprovantes, ou escolher um arquivo.
 - **Avisos de vencimento** por volta das 9h, mesmo com o app fechado e sem internet. Dá para esconder o valor.
 - **Bloqueio** por digital, rosto ou senha do aparelho (Configurações). A lista de apps recentes não mostra os valores (Android 13 ou mais novo).
@@ -47,13 +48,21 @@ O app pergunta onde guardar a cópia de segurança: uma pasta do computador (de 
 ## O que faz
 - **Imóveis**: contrato, valor total, construtora, UF.
 - **Parcelas**: entrada, mensais, balões, chaves, financiamento. Gera séries de uma vez (ex.: 36 mensais, 3 balões anuais). Registra o valor pago e compara com o previsto.
+- **Conferir a cobrança**: ao digitar o valor do boleto, o app compara com o valor calculado pelo índice e mostra a diferença. Se a parcela estiver atrasada, soma a multa e os juros do contrato.
+- **Boleto e Pix**: o código fica guardado na parcela, para copiar. O pagamento é feito no app do banco.
+- **Antecipar parcelas**: quanto se economiza pagando parcelas da construtora antes, com ou sem desconto, comparado com deixar o dinheiro no CDI.
+- **Distrato**: estimativa de quanto a construtora devolveria (Lei 13.786/2018).
+- **Obra e chaves**: andamento da obra com fotos, aviso quando o prazo de entrega passar e lista de vistoria com foto de cada defeito.
+- **Aluguel**: contrato mensal (com reajuste por índice) ou temporada (diárias e ocupação), somado à rentabilidade.
+- **Relatórios em PDF**: do imóvel, da vistoria e do Imposto de Renda.
 - **Correção automática**: CUB/m² do estado (projeto-padrão e desoneração configuráveis), INCC-DI, INCC-M, IPCA, IGP-M. Tem mês-base, defasagem do contrato e troca de índice + juros depois das chaves.
 - **Previsão**: valores dos próximos meses com índice projetado (média de 12 meses ou taxa fixa), em três cenários (otimista / base / pessimista).
 - **Financiamento nas chaves**: compara SAC e Price (juros, TR, seguros, CET, renda, amortização extra) e pode incluir as parcelas do banco no plano.
 - **Remessas**: para quem envia dinheiro do exterior, anota os euros enviados e os reais recebidos e mostra a cotação de cada envio, a média e a diferença para a cotação do mês (Banco Central). As remessas ligadas a um imóvel entram no **Resultado em euros** da análise de venda, que separa o ganho do imóvel do ganho com o câmbio.
 - **Custos extras**: ITBI, escritura, registro, condomínio, IPTU etc.
 - **Análise**: lucro, ROI, TIR (XIRR), comparação com o mesmo dinheiro no CDI (bruto e líquido de IR), em euro e em bitcoin, avaliações de mercado, simulação e registro de venda.
-- **Imposto de Renda na venda**: estimativa com alíquotas progressivas, fator de redução por tempo e isenções (único imóvel até R$ 440 mil; reinvestimento em 180 dias).
+- **Imposto de Renda na venda**: estimativa com alíquotas progressivas, fator de redução por tempo e isenções (único imóvel até R$ 440 mil; reinvestimento em 180 dias). Para quem mora fora do Brasil, sem a redução e as isenções (IN SRF 208/2002).
+- **Imposto de Renda por ano**: situação de cada imóvel em 31/12, texto para a declaração, aluguéis e parcelas sem comprovante. É uma ajuda para organizar os números: confirme com um contador.
 - **Imóveis vendidos**: ficam numa aba própria, com o lucro de cada um e o total, e saem do menu e da lista do Painel.
 - **Calendário e alertas**: vencimentos do mês, notificação do Windows (com o app aberto) e exportação .ics para Google Agenda/Outlook.
 - **Documentos**: cópias de contratos, boletos e comprovantes, ligadas ao imóvel ou à parcela. Ficam com o nome original em `anexos\<nome do imóvel>`, e do mesmo jeito no backup e no Google Drive. Se o imóvel mudar de nome, a pasta acompanha.
