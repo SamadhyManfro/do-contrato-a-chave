@@ -1,0 +1,15 @@
+node_modules/
+www/
+ios/App/App/public
+ios/App/App/capacitor.config.json
+ios/App/App/config.xml
+ios/App/Pods
+ios/App/build
+ios/App/output
+DerivedData/
+xcuserdata/
+# a chave de assinatura nunca vai para o repositório
+*.jks
+*.keystore
+*.p12
+assinatura.properties

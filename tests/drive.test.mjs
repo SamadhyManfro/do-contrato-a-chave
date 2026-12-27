@@ -19,6 +19,9 @@ async function montar(t) {
     const p = path.join(raiz, nome), doc = (c) => path.join(p, 'anexos', c);
     const d = criarDrive({ arquivo: path.join(p, 'drive.dat'), cofre, aceitarLocal: true,
       lista: (x) => (x.imoveis || []).flatMap(i => (i.anexos || []).map(a => ({ chave: `${i.id}/${a.arquivo}`, caminho: doc(`${i.id}/${a.arquivo}`), nome: a.nome }))), ...extra });
+    // como a tela faz: guarda junto dos dados a versão que o Drive tem
+    let sinc; const original = d.enviar;
+    d.enviar = async (x, ...resto) => { const { rev, dados: novos, ...r } = await original({ ...x, ...(sinc ? { sinc } : {}) }, ...resto); sinc = novos?.sinc || rev || sinc; return novos ? { ...r, dados: novos } : r; };
     const publicar = () => { codigo = d.script(LINK); };
     return { d, p, doc, publicar, ligar: () => { publicar(); return d.conectar(g.base); }, por: (c, txt) => { fs.mkdirSync(path.dirname(doc(c)), { recursive: true }); fs.writeFileSync(doc(c), txt); } };
   };

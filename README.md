@@ -1,6 +1,6 @@
 # Do Contrato à Chave
 
-App desktop (Electron) para acompanhar investimentos em imóveis na planta no Brasil.
+App para acompanhar investimentos em imóveis na planta no Brasil, no computador (Windows) e no celular (Android), com os dois sincronizados.
 
 ## Como baixar e abrir (sem instalar)
 Na página [Releases](https://github.com/SamadhyManfro/do-contrato-a-chave/releases) há duas versões. Nenhuma instala nada no computador.
@@ -21,6 +21,20 @@ Na primeira vez, o Windows pode avisar "O Windows protegeu o computador", porque
 **Arquivo único:** na primeira abertura, ele guarda os arquivos do programa (não os seus dados) em `%LOCALAPPDATA%\DoContratoAChave`, para abrir rápido depois. Ao trocar de versão, a cópia antiga é apagada. Se parar de usar o app, pode apagar essa pasta.
 
 **Não abra o app em dois computadores ao mesmo tempo** com a mesma pasta de dados: ele avisa se perceber que está aberto em outro computador, ou se o arquivo mudou durante o uso.
+
+## No celular (Android)
+Baixe `DoContratoAChave-<versão>.apk` na página [Releases](https://github.com/SamadhyManfro/do-contrato-a-chave/releases) pelo próprio celular e abra o arquivo. O app não está na Play Store, então o Android pede para permitir a instalação por essa fonte. Funciona do Android 8 em diante. Quando sai uma versão nova, o app avisa e o botão **Atualizar** baixa o arquivo dos Releases, confere o SHA-256 e abre a instalação do Android. A versão nova substitui a antiga e mantém os dados. Na primeira vez, o Android pede para permitir a instalação por este app.
+
+- **Dar baixa** nas parcelas e ver a agenda, a previsão, o financiamento e a análise de venda.
+- **Fotografar** boletos e comprovantes, ou escolher um arquivo.
+- **Avisos de vencimento** por volta das 9h, mesmo com o app fechado e sem internet. Dá para esconder o valor.
+- **Bloqueio** por digital, rosto ou senha do aparelho (Configurações). A lista de apps recentes não mostra os valores (Android 13 ou mais novo).
+
+**Ligar ao computador:** com o Google Drive já conectado no computador, abra **Configurações → Celular → Ligar um celular** e, no celular, toque em **Ligar ao computador** e aponte a câmera para o código. O código é uma senha: não o mostre nem envie a ninguém. Sem computador, o app também funciona, com os dados só no celular.
+
+**Como a sincronização funciona:** os aparelhos leem e gravam o mesmo arquivo na pasta do Drive. O que mudou em cada um é juntado, item por item. Se os dois mudaram o mesmo campo, vale o que foi salvo por último. O celular recebe as alterações ao abrir, ao voltar para o app e ao salvar; o computador, ao abrir, ao salvar e em **Sincronizar agora**. Os documentos ficam no Drive e são baixados quando a pessoa abre.
+
+O app do **iPhone** usa o mesmo código e está preparado em `mobile/ios`, mas ainda não foi compilado nem testado. Veja [mobile/README.md](mobile/README.md).
 
 ## Para desenvolver
 - `npm install` e depois `npm start` (ou dois cliques em `Abrir Do Contrato a Chave.cmd`)
@@ -52,7 +66,7 @@ O app pergunta onde guardar a cópia de segurança: uma pasta do computador (de 
 Na versão portátil, ficam ao lado do .exe. Pelo código, ficam em `%APPDATA%\Meus Imóveis\dados.json` (nome antigo do app, mantido para não perder dados). Nos dois casos há backup diário automático na pasta `backups` (guarda 30 dias). Em Configurações dá para ligar a cópia no **Google Drive**, a cópia em **outra pasta do computador** (atualizada a cada alteração, um arquivo por dia) e exportar/importar backups com os documentos.
 
 ### Cópia no Google Drive e privacidade
-Opcional. Em **Configurações → Google Drive**, a pessoa cola o link de uma pasta do Drive dela. O app gera um código com essa pasta e uma chave secreta, que ela cola no **Apps Script** da própria conta e publica como **App da Web** (executar como: Eu; acesso: Qualquer pessoa). Depois disso, o app salva a cada alteração, com alguns segundos de espera. O app atualiza sempre o mesmo arquivo, **Dados - Do Contrato à Chave.json**. Ao abrir, o app confere se os arquivos ainda estão na pasta e salva de novo o que faltar. Um documento excluído no app também vai para a lixeira do Drive e sai da pasta de backup. As versões anteriores ficam no histórico de versões do próprio Google Drive, por cerca de 30 dias. O app também permite restaurar em outro computador. É uma cópia de segurança, não uma sincronização: alterações feitas em dois computadores não são juntadas.
+Opcional. Em **Configurações → Google Drive**, a pessoa cola o link de uma pasta do Drive dela. O app gera um código com essa pasta e uma chave secreta, que ela cola no **Apps Script** da própria conta e publica como **App da Web** (executar como: Eu; acesso: Qualquer pessoa). Depois disso, o app salva a cada alteração, com alguns segundos de espera. O app atualiza sempre o mesmo arquivo, **Dados - Do Contrato à Chave.json**. Ao abrir, o app confere se os arquivos ainda estão na pasta e salva de novo o que faltar. Um documento excluído no app também vai para a lixeira do Drive e sai da pasta de backup. As versões anteriores ficam no histórico de versões do próprio Google Drive, por cerca de 30 dias. O app também permite restaurar em outro computador. As alterações do celular são juntadas às do computador; dois computadores conectados separadamente continuam com cópias independentes.
 
 Na mesma pasta, o app mantém a planilha **Registro - Do Contrato à Chave**, só para consulta: a aba **Resumo** traz a situação de cada imóvel, e a aba **Histórico** diz, em frases, o que mudou e quando. Se a janela for fechada antes de o envio terminar, o app pergunta se a pessoa quer aguardar.
 

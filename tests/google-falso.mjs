@@ -15,7 +15,7 @@ export async function criarGoogleFalso(lerCodigo) {
       getId: () => o.id, getName: () => o.nome, getDescription: () => o.descricao || null, isTrashed: () => o.lixo, getLastUpdated: () => o.quando,
       setDescription: (t) => { o.descricao = t; return a; }, setTrashed: (v) => { o.lixo = v; return a; }, moveTo: (p) => { o.pai = p.getId(); return a; },
       setContent: (t) => { gravavel(); o.conteudo = Buffer.from(t); o.quando = new Date(Date.now() + ++n); return a; },
-      getBlob: () => ({ getBytes: () => [...new Int8Array(o.conteudo)] }), // o Apps Script usa bytes com sinal
+      getBlob: () => ({ getDataAsString: () => o.conteudo.toString('utf8'), getBytes: () => [...new Int8Array(o.conteudo)] }), // o Apps Script usa bytes com sinal
       setName: (n) => { o.nome = n; return a; }, getFolders: () => it(filhos(o.id, true)), getFiles: () => it(filhos(o.id, false)), getFoldersByName: (nome) => it(filhos(o.id, true).filter(x => x.getName() === nome)),
       createFolder: (nome) => { if (g.negarPasta) throw new Error('Access denied: DriveApp.'); return api(novo({ pai: o.id, pasta: true, nome })); },
       createFile: (x, texto) => { gravavel(); return api(novo(typeof x === 'string' ? { pai: o.id, pasta: false, nome: x, conteudo: Buffer.from(texto) } : { pai: o.id, pasta: false, nome: x.nome, conteudo: Buffer.from(x.bytes) })); },
@@ -50,6 +50,7 @@ export async function criarGoogleFalso(lerCodigo) {
   const respostas = new Map();
   const srv = http.createServer((q, r) => {
     const partes = []; q.on('data', x => partes.push(x)); q.on('end', () => {
+      r.setHeader('Access-Control-Allow-Origin', '*'); // o Apps Script responde assim, e o celular precisa
       if (q.method === 'GET') return r.end(respostas.get(q.url) ?? 'nada');
       const corpo = Buffer.concat(partes).toString(), acao = JSON.parse(corpo)?.acao, espera = g.demora(corpo);
       g.pedidos.push(acao);

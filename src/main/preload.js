@@ -16,11 +16,12 @@ contextBridge.exposeInMainWorld('api', {
   drive: {
     status: () => ipcRenderer.invoke('drive:status'),
     copiarCodigo: (link) => ipcRenderer.invoke('drive:copiarCodigo', link),
-    abrirAppsScript: () => ipcRenderer.invoke('drive:abrirAppsScript'),
+    abrirAppsScript: (projetos) => ipcRenderer.invoke('drive:abrirAppsScript', projetos),
     conectar: (url) => ipcRenderer.invoke('drive:conectar', url),
     desconectar: () => ipcRenderer.invoke('drive:desconectar'),
     enviar: (dados, forcar, resumo, conferir) => ipcRenderer.invoke('drive:enviar', dados, forcar, resumo, conferir),
     aoProgredir: (fn) => ipcRenderer.on('drive:progresso', (_e, p) => fn(p)),
+    celular: (copiar) => ipcRenderer.invoke('drive:celular', copiar),
     abrirRegistro: () => ipcRenderer.invoke('drive:abrirRegistro'),
     copias: () => ipcRenderer.invoke('drive:copias'),
     restaurar: (id) => ipcRenderer.invoke('drive:restaurar', id),

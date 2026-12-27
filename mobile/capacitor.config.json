@@ -1,0 +1,13 @@
+{
+  "appId": "io.github.samadhymanfro.docontratoachave",
+  "appName": "Do Contrato à Chave",
+  "webDir": "www",
+  "backgroundColor": "#0b1119",
+  "loggingBehavior": "debug",
+  "android": { "backgroundColor": "#0b1119" },
+  "ios": { "backgroundColor": "#0b1119", "contentInset": "never" },
+  "plugins": {
+    "SystemBars": { "style": "DARK" },
+    "LocalNotifications": { "smallIcon": "ic_aviso", "iconColor": "#3fd5f0" }
+  }
+}

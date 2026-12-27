@@ -1,5 +1,6 @@
 import * as E from './engine.js';
 import { montarResumo } from './resumo.js';
+import { mesclar, trocarNoLugar } from './sincronia.mjs';
 
 // ================= estado =================
 const state = {
@@ -9,6 +10,9 @@ const state = {
   filtroParcelas: 'todas',
   sinduscons: {},
 };
+// no celular, as telas principais são outras (pasta mobile/) e usam as mesmas contas e janelas daqui
+const AQUI = window.api.telas ? 'neste celular' : 'neste computador';
+let movel = null;
 const charts = [];
 const $main = document.getElementById('main');
 const $side = document.getElementById('sidebar');
@@ -19,6 +23,7 @@ const PALETA = {
   claro: { s: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17'], texto: '#5f6670', grade: '#e5e9ef', superficie: '#ffffff' },
   escuro: { s: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23'], texto: '#a2acb8', grade: '#2a333d', superficie: '#161c23' },
 };
+if (window.api.telas) PALETA.claro = PALETA.escuro = { s: ['#2f8cf5', '#f2803a', '#22c3a6', '#e0a020', '#ec5f9a', '#3cc24a'], texto: '#93a0b4', grade: '#263045', superficie: '#1a2233' };
 const temaEscuro = matchMedia('(prefers-color-scheme: dark)');
 let CORES_TIPO, COR_GRAFICO;
 function aplicarPaleta() {
@@ -349,6 +354,7 @@ function graficoLinhas(labels, series, { pontoFinal } = {}) {
 
 // ================= sidebar =================
 function renderSidebar() {
+  if (movel) return movel.pintarIndices();
   const c = ctx();
   const v = state.view;
   const item = (label, onclick, active, sub, extra) => h('button', { class: 'nav-item' + (active ? ' active' : ''), onclick },
@@ -672,7 +678,7 @@ async function modalComentario() {
     h('div', { class: 'note warn' }, 'O comentário fica público. Não escreva valores, nomes, endereços ou outros dados pessoais.'),
     h('div', { class: 'form' },
       field('Tipo', tipo), field('Título', titulo, null, true), field('Mensagem', msg, null, true),
-      h('label', { class: 'check field wide' }, comInfo, `Incluir a versão do app (${info.versao}) e do Windows`)),
+      h('label', { class: 'check field wide' }, comInfo, `Incluir a versão do app (${info.versao}) e do ${movel ? 'celular' : 'Windows'}`)),
     erro),
     h('button', { class: 'btn primary', onclick: async () => {
       if (!titulo.value.trim() || !msg.value.trim()) { erro.textContent = 'Preencha o título e a mensagem.'; return; }
@@ -855,6 +861,7 @@ function exportarCsvParcelas(p, lista) {
 }
 
 function modalPagar(p, par) {
+  if (movel) return go('pagar', p.id, par.id);
   const orig = p.parcelas.find(x => x.id === par.id);
   const f = { data: hojeISO(), valor: Math.round(par.valorCorrigido * 100) / 100 };
   const inp = campoDinheiro(f.valor);
@@ -1436,15 +1443,22 @@ function agendarDrive() {
   clearTimeout(gd.timer);
   gd.timer = setTimeout(() => enviarDrive(), 2500); // junta as edições seguidas num envio só
 }
+/** Guarda só a versão que o Drive tem, sem contar como alteração nova. */
+function gravarVersao() { if (!saveTimer) window.api.salvar(state.data).then(r => { if (r?.recarregar) { fecharJa = true; location.reload(); } }).catch(() => salvar()); }
 /** Manda tudo de uma vez: documentos novos, dados, resumo e histórico. */
 async function enviarDrive({ forcar = false, conferir = false } = {}) {
   if (!gd.status?.conectado) return null;
   clearTimeout(gd.timer); gd.timer = null;
   if (gd.enviando) { gd.pendente = true; return null; }
   gd.enviando = true; gd.conferindo = conferir; gd.parte = null; pintarSalvo();
-  const antes = gd.status;
+  const antes = gd.status, enviados = structuredClone(state.data);
   let r;
-  try { r = await window.api.drive.enviar(state.data, forcar, montarResumo(state.data, ctx()), conferir); } catch (e) { r = { ok: false, erro: msgErro(e) }; }
+  try { r = await window.api.drive.enviar(enviados, forcar, montarResumo(enviados, ctx()), conferir); } catch (e) { r = { ok: false, erro: msgErro(e) }; }
+  if (r.dados) { // o celular ou outro aparelho tinha mudado algo: junta também o que a pessoa editou durante o envio
+    trocarNoLugar(state.data, mesclar(enviados, state.data, r.dados)); state.data.sinc = r.dados.sinc;
+    gd.pendente = true; commit({ checarIndices: true }); movel?.recebeu?.();
+    if (!conferir || forcar) toast('Alterações de outro aparelho recebidas');
+  } else if (r.rev) { state.data.sinc = r.rev; gravarVersao(); }
   gd.status = await window.api.drive.status();
   gd.enviando = gd.conferindo = false; gd.parte = null;
   if (gd.pendente) { gd.pendente = false; agendarDrive(); }
@@ -1467,7 +1481,7 @@ function textoDrive() {
   const s = gd.status;
   if (!s?.conectado) return 'Nenhuma pasta conectada.';
   if (gd.enviando) return gd.conferindo ? 'Conferindo os arquivos no Google Drive…' : 'Salvando no Google Drive…';
-  if (s.ultimoErro) return `O último envio falhou: ${s.ultimoErro}. Seus dados estão salvos neste computador. O app tenta de novo na próxima alteração e ao abrir.`;
+  if (s.ultimoErro) return `O último envio falhou: ${s.ultimoErro}. Seus dados estão salvos ${AQUI}. O app tenta de novo na próxima alteração e ao abrir.`;
   const fora = s.grandes.length ? ` Ficou de fora, por passar de 35 MB: ${s.grandes.join(', ')}.` : '';
   const reg = s.registroErro && !s.codigoAntigo ? ` A cópia foi salva, mas a planilha de registro não: ${s.registroErro}.` : '';
   return s.ultimoEnvio ? `Último salvamento: ${new Date(s.ultimoEnvio).toLocaleString('pt-BR')}.${fora}${reg}` : 'Conectado, ainda sem cópia.';
@@ -1479,7 +1493,7 @@ function indicadorSalvo() {
     : sv.fase === 'salvando' || envioPendente() ? ['', h('span', { class: 'spin' }), 'Salvando…']
     : on && s.ultimoErro ? ['err', '⚠', 'Salvo no computador, mas não no Drive']
     : on && s.ultimoEnvio ? ['ok', '✓', `Tudo salvo ${horaDe(s.ultimoEnvio)}${atencao ? ' · veja o aviso' : ''}`]
-    : sv.quando ? ['ok', '✓', `Salvo neste computador ${horaDe(sv.quando)}`] : ['', '', ''];
+    : sv.quando ? ['ok', '✓', `Salvo ${AQUI} ${horaDe(sv.quando)}`] : ['', '', ''];
   return h('button', { class: `salvo-ind ${cls}`, hidden: !texto, title: on ? textoDrive() : 'Seus dados ficam neste computador. Para ter uma cópia no Google Drive, abra Configurações.', 'aria-live': 'polite', onclick: () => go('config') }, icone, h('span', { class: 'salvo-txt' }, h('span', null, texto), on && texto === 'Salvando…' ? barraEnvio() : null));
 }
 function pintarSalvo() {
@@ -1590,7 +1604,7 @@ function cardDrive() {
     s?.conectado && (s.codigoAntigo || s.registroErro) ? h('div', { class: 'note' }, h('b', null, s.codigoAntigo ? 'Atualize o código do Google: os documentos vão mais rápido para o Drive, e os que você excluir aqui saem de lá também. ' : 'A planilha de registro precisa de atenção. '), 'A cópia dos dados continua funcionando.',
       h('ol', { class: 'passos' },
         h('li', null, h('button', { class: 'btn sm', onclick: () => window.api.drive.copiarCodigo().then(() => toast('Código copiado')).catch(e => toast(msgErro(e))) }, 'Copiar código novo')),
-        h('li', null, 'Em ', h('b', null, 'script.google.com'), ', abra o projeto que você criou para o app, apague tudo, cole o código e salve (Ctrl+S).'),
+        h('li', null, 'Em ', h('button', { class: 'link', title: 'Abrir no navegador', onclick: () => window.api.drive.abrirAppsScript(true).catch(e => toast(msgErro(e))) }, 'script.google.com'), ', abra o projeto que você criou para o app, apague tudo, cole o código e salve (Ctrl+S).'),
         h('li', null, 'No alto, escolha a função ', h('b', null, 'autorizar'), ' e clique em ', h('b', null, 'Executar'), '. Se o Google pedir, permita o acesso.'),
         h('li', null, 'Clique em ', h('b', null, 'Implantar → Gerenciar implantações'), ', no lápis, escolha ', h('b', null, 'Versão: Nova versão'), ' e clique em Implantar. O endereço continua o mesmo.'),
         h('li', null, 'Volte aqui e clique em ', h('b', null, 'Salvar no Drive agora'), '.'))) : null,
@@ -1604,6 +1618,26 @@ function cardDrive() {
       h('button', { class: 'btn', onclick: modalDrive }, 'Trocar pasta…'),
       h('button', { class: 'btn', onclick: () => confirmar('Parar de salvar no Google Drive neste computador? As cópias que já estão no Drive continuam lá.', async () => { clearTimeout(gd.timer); gd.timer = null; gd.status = await window.api.drive.desconectar(); render(); }, 'Desconectar') }, 'Desconectar'),
     ] : h('button', { class: 'btn primary', onclick: modalDrive }, 'Conectar pasta do Drive…')));
+}
+/** Liga o app do celular aos mesmos dados: ele lê o QR code e passa a usar a mesma pasta. */
+function cardCelular() {
+  const s = gd.status, pronto = s?.conectado && !s.codigoAntigo && s.ultimoEnvio;
+  return h('div', { class: 'card' }, h('h2', null, 'Celular'),
+    h('p', { class: 'hint' }, 'Use os mesmos imóveis no celular: dê baixa nas parcelas e fotografe os documentos lá. As alterações passam pela sua pasta do Google Drive. Este computador recebe o que mudou no celular ao abrir, a cada alteração salva aqui e pelo botão "Sincronizar agora".'),
+    pronto ? h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: modalCelular }, 'Ligar um celular…'),
+      h('button', { class: 'btn', onclick: () => enviarDrive({ conferir: true, forcar: true }).then(r => r?.ok && !r.dados && toast('Tudo sincronizado')) }, 'Sincronizar agora'))
+      : h('p', { class: 'small muted' }, !s?.conectado ? 'Antes, conecte uma pasta do Google Drive no quadro acima.' : s.codigoAntigo ? 'Antes, atualize o código do Google pelos passos do quadro acima.' : 'Antes, salve os dados no Drive no quadro acima.'));
+}
+async function modalCelular() {
+  let q; try { q = await window.api.drive.celular(); } catch (e) { return toast(msgErro(e)); }
+  const n = q.length, svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  svg.setAttribute('viewBox', `-4 -4 ${n + 8} ${n + 8}`); svg.setAttribute('class', 'qr'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'QR code para ligar o celular');
+  p.setAttribute('d', q.flatMap((l, y) => [...l].map((v, x) => v === '1' ? `M${x} ${y}h1v1h-1z` : '')).join('')); svg.append(p);
+  abrirModal('Ligar um celular', h('div', null,
+    h('ol', { class: 'passos' }, h('li', null, 'Instale o app Do Contrato à Chave no celular e abra.'), h('li', null, 'Toque em ', h('b', null, 'Ligar ao computador'), ' e aponte a câmera para este código.')),
+    h('div', { class: 'qr-caixa' }, svg),
+    h('div', { class: 'note warn' }, 'Este código é uma senha: quem o lê passa a ver e alterar todos os seus dados e documentos do app. Não mostre, não fotografe e não envie a ninguém.'),
+    h('p', { class: 'small' }, 'Sem câmera? ', h('button', { class: 'link', onclick: () => window.api.drive.celular(true).then(() => toast('Código copiado. Cole no celular e depois apague a mensagem')).catch(e => toast(msgErro(e))) }, 'Copiar o código'), ' e colar no celular.')), null, 'Fechar');
 }
 
 // ================= REMESSAS EM EURO =================
@@ -1722,6 +1756,7 @@ function viewConfig() {
             [['sistema', 'Seguir o Windows'], ['claro', 'Claro'], ['escuro', 'Escuro']].map(([v, l]) => h('option', { value: v, selected: (st.tema || 'sistema') === v }, l))), 'O modo escuro também escurece os gráficos'))),
       cardAtualizacoes(),
       cardDrive(),
+      cardCelular(),
       cardNuvem,
       h('div', { class: 'card' },
         h('h2', null, 'Projeção dos índices'),
@@ -1738,7 +1773,7 @@ function viewConfig() {
           field('Meses de previsão no painel', inSelect(st, 'mesesPrevisao', [[12, '12'], [24, '24'], [36, '36'], [60, '60'], [999, 'Até a última parcela']])))),
       h('div', { class: 'card' },
         h('h2', null, 'Alertas de vencimento'),
-        h('p', { class: 'hint' }, 'O app avisa uma vez por dia, enquanto estiver aberto. Para receber avisos no celular, exporte a agenda na tela Calendário.'),
+        h('p', { class: 'hint' }, 'O app avisa uma vez por dia, enquanto estiver aberto. O app do celular avisa mesmo fechado.'),
         h('div', { class: 'form' },
           field('Avisar mensais com antecedência de (dias)', inNum(st.alertas, 'diasMensal', { step: 1, min: 0 })),
           field('Avisar balões, chaves e outras com (dias)', inNum(st.alertas, 'diasGrande', { step: 1, min: 0 })),
@@ -1827,6 +1862,7 @@ function render() {
   const inicio = !!state.data.settings.pedirBackup;
   document.body.classList.toggle('inicio', inicio);
   if (inicio) return $main.replaceChildren(viewInicio());
+  if (movel) return movel.render();
   renderSidebar();
   const v = state.view.tipo;
   const conteudo = v === 'imovel' ? viewImovel() : v === 'indices' ? viewIndices() : v === 'calendario' ? viewCalendario() : v === 'config' ? viewConfig() : v === 'remessas' ? viewRemessas() : v === 'vendidos' ? viewVendidos() : viewPainel();
@@ -1837,6 +1873,8 @@ function render() {
 
 (async function init() {
   state.data = await window.api.carregar();
+  if (window.api.telas) movel = window.api.telas({ E, state, gd, sv, h, $main, $modal, brl, brl0, pct, num, eur, fmtData, hojeISO, ctx, analisePadrao, imovel, go, commit, salvar, render, toast, msgErro, abrirModal, confirmar, field, inSelect, inNum, campoDinheiro, segmented, barraEnvio, textoDrive, indicadorSalvo, enviarDrive, atualizarIndices, novoImovel, carregarExemplo, destruirGraficos, modalParcela, modalSerie, modalComentario, listaDeCopias, trocarNoLugar, horaDe, envioPendente, CATEGORIAS_ANEXO,
+    vistas: { indices: viewIndices, remessas: viewRemessas, vendidos: viewVendidos, resumo: abaResumo, previsao: abaPrevisao, financiamento: abaFinanciamento, custos: abaCustos, analise: abaAnalise, contrato: abaContrato } });
   window.api.tema(state.data.settings.tema || 'sistema');
   render();
   gd.status = await window.api.drive.status(); pintarSalvo();
@@ -1844,6 +1882,7 @@ function render() {
   enviarDrive({ conferir: true }); // manda o que ficou pendente quando o app foi fechado e, só aqui, confere se tudo ainda está no Drive
   await atualizarIndices();
   enviarDrive(); // o resumo usa os índices (se nada mudou, não envia)
+  if (movel) return movel.pronto();
   verificarNotificacao();
   verificarAtualizacao();
   let horas = 0;

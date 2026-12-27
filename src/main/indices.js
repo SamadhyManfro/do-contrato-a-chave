@@ -226,4 +226,4 @@ async function atualizarIndices(chaves, existentes = {}, sindusconPorUf = {}) {
   return { indices, erros };
 }
 
-module.exports = { atualizarIndices, listarSinduscons, buscarCUB, buscarBCB, buscarEuro, buscarBitcoin, cotacaoMensal, parseEvolucao };
+module.exports = { atualizarIndices, listarSinduscons, buscarCUB, buscarBCB, buscarEuro, buscarBitcoin, cotacaoMensal, parseEvolucao, colunaPublicada };

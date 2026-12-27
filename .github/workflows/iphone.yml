@@ -1,0 +1,21 @@
+# Confere se o app do iPhone compila, num Mac do GitHub. Só roda quando alguém manda (aba Actions).
+# Não gera um app instalável: para isso é preciso a conta de desenvolvedor da Apple.
+name: Conferir app do iPhone
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  compilar:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: mobile
+      - run: npm run ios
+        working-directory: mobile
+      - run: xcodebuild -project ios/App/App.xcodeproj -scheme App -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+        working-directory: mobile

@@ -9,7 +9,7 @@ var PASTA = '__PASTA__';
 var NOME_DADOS = 'Dados - Do Contrato à Chave';
 var NOME_DOCUMENTOS = 'Documentos - Do Contrato à Chave';
 var NOME_REGISTRO = 'Registro - Do Contrato à Chave';
-var CODIGO = 6; // versão deste código, para o app avisar quando for preciso trocar
+var CODIGO = 7; // versão deste código, para o app avisar quando for preciso trocar
 var PARTE = 6 * 1024 * 1024; // os documentos voltam para o app em partes deste tamanho
 
 /** Execute esta função uma vez (botão Executar) para o Google pedir a autorização. Ela cria a planilha de registro. */
@@ -127,6 +127,10 @@ function vazia(p) {
 function listarDocumentos(pasta, d) {
   var r = { documentos: documentosDoApp(pasta).map(function (x) { return { chave: x.info, id: x.arquivo.getId() }; }) };
   if (d.copias) r.copias = listarCopias(pasta).copias; // poupa um pedido ao abrir o app
+  if (d.pc) { // o celular ou o computador mudou alguma coisa desde a versão que este aparelho conhece?
+    var a = dadosAtuais(pasta, d.pc)[0];
+    if (a && revisao(a) !== d.rev) r.novo = conteudo(a);
+  }
   return r;
 }
 
@@ -154,19 +158,29 @@ function criarDocumento(onde, d) {
 function dadosDoApp(pasta) {
   return arquivosDoApp(pasta, 'app-dados:').map(function (x) {
     var i = x.info.split('|'), nome = x.arquivo.getName();
-    return { arquivo: x.arquivo, nome: nome, imoveis: Number(i[0]) || 0, pc: i[1] || (nome.match(/-([a-f0-9]{12})\.json$/) || [])[1] || '', atual: !!i[1] };
+    return { arquivo: x.arquivo, nome: nome, rev: i[2] || '', imoveis: Number(i[0]) || 0, pc: i[1] || (nome.match(/-([a-f0-9]{12})\.json$/) || [])[1] || '', atual: !!i[1] };
   });
 }
+
+/** Os dados de um computador (e dos celulares ligados a ele), o arquivo atual primeiro. */
+function dadosAtuais(pasta, pc) {
+  return dadosDoApp(pasta).filter(function (x) { return x.pc === pc; }).sort(function (a, b) { return a.atual !== b.atual ? (a.atual ? -1 : 1) : a.nome < b.nome ? 1 : -1; });
+}
+function revisao(x) { return x.rev || 'antiga'; }
+function conteudo(x) { return { rev: revisao(x), texto: x.arquivo.getBlob().getDataAsString('UTF-8') }; }
 
 /** Um arquivo só por computador, sempre atualizado. Os que sobraram das versões antigas (um por dia) vão para a lixeira do Drive. */
 function gravarDados(pasta, d) {
   if (!/^[a-f0-9]{12}$/.test(d.pc)) throw new Error('Pedido inválido');
   var todos = dadosDoApp(pasta), outros = todos.filter(function (x) { return x.atual && x.pc !== d.pc; }).length;
-  var meus = todos.filter(function (x) { return x.pc === d.pc; }).sort(function (a, b) { return a.atual !== b.atual ? (a.atual ? -1 : 1) : a.nome < b.nome ? 1 : -1; });
+  var meus = dadosAtuais(pasta, d.pc);
+  // outro aparelho gravou antes: devolve o que ele gravou, para o app juntar as duas alterações e tentar de novo
+  if (meus.length && d.base !== undefined && d.base !== revisao(meus[0])) return { conflito: conteudo(meus[0]) };
+  if (meus.length && d.base === undefined && meus[0].rev) throw new Error('Atualize o app neste computador: os dados agora são usados também por uma versão mais nova');
   var nome = NOME_DADOS + (outros ? ' (' + (outros + 1) + ')' : '') + '.json';
   var arquivo = meus.length ? meus[0].arquivo.setContent(d.texto) : pasta.createFile(nome, d.texto, 'application/json');
   if (meus.length && !meus[0].atual) arquivo.setName(nome);
-  arquivo.setDescription('app-dados:' + (Number(d.imoveis) || 0) + '|' + d.pc);
+  arquivo.setDescription('app-dados:' + (Number(d.imoveis) || 0) + '|' + d.pc + (/^[a-f0-9]{16}$/.test(d.rev) ? '|' + d.rev : ''));
   meus.slice(1).forEach(function (x) { x.arquivo.setTrashed(true); }); // só depois de gravar o novo
   if (!d.registro) return {};
   try { return { registro: gravarRegistro(pasta, d.registro) }; } // um problema no registro não pode impedir a cópia dos dados

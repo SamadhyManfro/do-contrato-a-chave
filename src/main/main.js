@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const { randomUUID } = require('crypto');
 const { atualizarIndices, listarSinduscons } = require('./indices');
+const { dadosVazios, comPadroes } = require('./padroes');
 const criarDrive = require('./drive');
 const criarCopias = require('./copias');
 const criarAnexos = require('./anexos');
@@ -81,28 +82,8 @@ const ANEXOS_DIR = path.join(DATA_DIR, 'anexos');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const anexos = criarAnexos(ANEXOS_DIR);
 
-function dadosVazios() {
-  return {
-    versao: 1,
-    settings: {
-      projecao: { modo: 'media12', cenario: 'base', taxasFixas: {} },
-      corretagemPct: 6,
-      mesesPrevisao: 24,
-      sindusconPorUf: {},
-      alertas: { notificar: true, diasMensal: 7, diasGrande: 30 },
-    },
-    indices: {},
-    imoveis: [],
-    remessas: [],
-  };
-}
 
 /** Completa dados antigos ou importados com as opções novas. */
-function comPadroes(d) {
-  const v = dadosVazios();
-  return { ...v, ...d, settings: { ...v.settings, ...d.settings,
-    projecao: { ...v.settings.projecao, ...d.settings?.projecao }, alertas: { ...v.settings.alertas, ...d.settings?.alertas } } };
-}
 
 let mtimeConhecido = 0; // para perceber se outro computador alterou o arquivo (sincronização da nuvem)
 const lerMtime = () => { try { return fs.statSync(DATA_FILE).mtimeMs; } catch { return 0; } };
@@ -676,7 +657,9 @@ ipcMain.handle('comentario:abrir', async (_e, url) => {
 // ---------- restaurar uma cópia ----------
 /** A pasta de backup é escolha deste computador: um arquivo recebido de outra pessoa não pode apontar para a pasta dela. */
 function dadosDeFora(d) {
-  const dados = comPadroes(d), minha = lerJson(DATA_FILE)?.settings?.backupNuvem;
+  const dados = comPadroes(d), aqui = lerJson(DATA_FILE), minha = aqui?.settings?.backupNuvem;
+  // para a sincronização, o que muda agora conta como alteração feita neste computador
+  if (aqui?.sinc) dados.sinc = aqui.sinc; else delete dados.sinc;
   if (minha) dados.settings.backupNuvem = minha; else delete dados.settings.backupNuvem;
   return dados;
 }
@@ -709,16 +692,29 @@ const drive = criarDrive({
     decifrar: (t) => safeStorage.decryptString(Buffer.from(t, 'base64')),
   },
   lista: anexos.lista,
+  organizar: anexos.organizar,
+  aoSair: async (chaves) => { for (const k of chaves) await excluirDaqui(...k.split('/')); }, // excluídos em outro aparelho
 });
 ipcMain.handle('drive:status', () => drive.status());
 ipcMain.handle('drive:copiarCodigo', (_e, link) => {
   const codigo = link ? drive.script(link) : drive.scriptAtual();
   if (SMOKE_DIR) fs.writeFileSync(path.join(SMOKE_DIR, 'codigo-drive.gs'), codigo); else clipboard.writeText(codigo);
 });
-ipcMain.handle('drive:abrirAppsScript', async () => { if (!SMOKE_DIR) await shell.openExternal('https://script.google.com/home/projects/create'); });
+ipcMain.handle('drive:abrirAppsScript', async (_e, projetos) => { // projetos: a lista dos que já existem; senão, um novo
+  const url = projetos === true ? 'https://script.google.com/home' : 'https://script.google.com/home/projects/create';
+  if (SMOKE_DIR) { fs.writeFileSync(path.join(SMOKE_DIR, 'apps-script.txt'), url); return; }
+  await shell.openExternal(url);
+});
 ipcMain.handle('drive:conectar', (_e, url) => drive.conectar(url));
 ipcMain.handle('drive:desconectar', () => drive.desconectar());
 ipcMain.handle('drive:enviar', (e, dados, forcar, resumo, conferir) => { anexos.organizar(dados); return drive.enviar(dados, !!forcar, resumo, !!conferir, (p) => { if (!e.sender.isDestroyed()) e.sender.send('drive:progresso', p); }); });
+// QR code para ligar o celular: só os quadradinhos vão para a tela; o texto vai para a área de transferência se a pessoa pedir
+ipcMain.handle('drive:celular', (_e, copiar) => {
+  const texto = drive.ligacao();
+  if (copiar) { if (SMOKE_DIR) fs.writeFileSync(path.join(SMOKE_DIR, 'ligacao.txt'), texto); else clipboard.writeText(texto); return true; }
+  const qr = require('qrcode-generator')(0, 'M'); qr.addData(texto); qr.make();
+  return Array.from({ length: qr.getModuleCount() }, (_, l) => Array.from({ length: qr.getModuleCount() }, (_, k) => qr.isDark(l, k) ? 1 : 0).join(''));
+});
 ipcMain.handle('drive:abrirRegistro', async () => { const { registro } = drive.status(); if (registro && !SMOKE_DIR) await shell.openExternal(registro); });
 // a tela pergunta antes de fechar com um envio em andamento e chama isto depois da escolha
 ipcMain.handle('app:fechar', (e) => BrowserWindow.fromWebContents(e.sender)?.close());
@@ -821,12 +817,16 @@ ipcMain.handle('anexos:abrir', async (_e, imovelId, arquivo) => {
   const erro = await shell.openPath(alvo);
   if (erro) throw new Error(erro);
 });
-ipcMain.handle('anexos:remover', async (_e, imovelId, arquivo) => {
+/** Tira o documento deste computador (vai para a Lixeira do Windows) e anota para sair também da pasta de backup. */
+async function excluirDaqui(imovelId, arquivo) {
   const alvo = anexos.caminho(imovelId, arquivo), marca = anexos.marca(imovelId, arquivo), pasta = lerJson(DATA_FILE)?.settings?.backupNuvem?.pasta;
   if (fs.existsSync(alvo)) await shell.trashItem(alvo); // vai para a Lixeira do Windows
   if (marca && pasta) anotarExcluidos([...(lerJson(EXCLUIDOS_FILE) || []), { pasta, ...marca }]);
-  drive.excluir(`${imovelId}/${arquivo}`);
   anexos.esquecer(imovelId, arquivo);
+}
+ipcMain.handle('anexos:remover', async (_e, imovelId, arquivo) => {
+  await excluirDaqui(imovelId, arquivo);
+  drive.excluir(`${imovelId}/${arquivo}`);
 });
 
 // ---------- notificações e início com o Windows ----------
