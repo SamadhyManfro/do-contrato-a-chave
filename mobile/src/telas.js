@@ -225,8 +225,9 @@ export function criarTelas(T) {
   // ---------- Leitura pela câmera ----------
   let semAbrir = false; // ao sair do app a tela é refeita, mas a câmera não abre sozinha
   /** Procura o código na imagem inteira. Devolve o que `aceitar` devolveu, ou null se a pessoa saiu da tela. */
-  async function lerComCamera(caixa, uso, aceitar, dica) {
+  async function lerComCamera(caixa, uso, aceitar, dica, aviso) {
     const botao = caixa.firstChild; let c = null, luz = null, demora = null; botao.hidden = true;
+    const faixa = aviso && h('div', { class: 'aviso-leitor' }, aviso); if (faixa) caixa.append(faixa);
     try {
       const tela = state.view; c = await abrirCamera(caixa, uso);
       if (state.view !== tela || !caixa.isConnected) return null;
@@ -235,7 +236,7 @@ export function criarTelas(T) {
       demora = setTimeout(() => { dica.textContent = `Ainda não consegui ler. Aproxime ou afaste devagar, até a imagem ficar nítida${luz ? ', ou acenda a lanterna' : ' e bem iluminada'}.`; }, 8000);
       return await c.ler(aceitar);
     } catch (e) { toast(msgErro(e)); return null; }
-    finally { clearTimeout(demora); luz?.remove(); c?.fechar(); if (camera === c) camera = null; botao.hidden = false; }
+    finally { clearTimeout(demora); luz?.remove(); faixa?.remove(); c?.fechar(); if (camera === c) camera = null; botao.hidden = false; }
   }
   const sairDaLeitura = () => { camera?.fechar(); camera = null; soltarLeitor(); };
 
@@ -279,11 +280,12 @@ export function criarTelas(T) {
 
   // ---------- Ligar ao computador ----------
   function ligar() {
-    const quadro = h('div', { class: 'quadro qr-leitor' }, h('div', { class: 'moldura vazia' }, h('button', { class: 'folha', onclick: () => ler() }, h('span', { class: 'chamada' }, icone('camera'), 'Ler o código do computador'))), ['a', 'b', 'c', 'd'].map(x => h('i', { class: 'canto ' + x }))), caixa = quadro.firstChild, txt = h('input', { type: 'password', placeholder: 'DCC1.…', autocomplete: 'off', 'aria-label': 'Código de ligação' }), bt = h('button', { class: 'btn largo', onclick: () => entrar(txt.value) }, 'Usar o código colado');
+    const quadro = h('div', { class: 'quadro qr-leitor' }, h('div', { class: 'moldura vazia' }, h('button', { class: 'folha', onclick: () => ler() }, h('span', { class: 'chamada' }, icone('camera'), 'Toque para ler o código'))), ['a', 'b', 'c', 'd'].map(x => h('i', { class: 'canto ' + x }))), caixa = quadro.firstChild, txt = h('input', { type: 'password', placeholder: 'DCC1.…', autocomplete: 'off', 'aria-label': 'Código de ligação' }), bt = h('button', { class: 'btn largo', onclick: () => entrar(txt.value) }, 'Usar o código colado');
     const dica = h('p', { class: 'fraco centro' }, 'Aponte para o código na tela do computador. Não precisa enquadrar.');
     aposSair = sairDaLeitura; prepararLeitor();
     let ocupado = false;
-    async function ler() { const t = await lerComCamera(caixa, 'qr', (x) => x.startsWith('DCC1.') ? x : null, dica); if (t) entrar(t); }
+    async function ler() { const t = await lerComCamera(caixa, 'qr', (x) => x.startsWith('DCC1.') ? x : null, dica, 'Aponte para o código do computador'); if (t) entrar(t); }
+    if (!semAbrir) setTimeout(() => { if (caixa.isConnected && !camera) ler(); }); // a pessoa já tocou em "Ligar ao computador"
     // um código de outra pessoa levaria os dados daqui para a pasta dela
     const entrar = (t) => state.data.imoveis.length ? confirmar('Ligar este celular ao computador deste código? Os imóveis que estão aqui vão para a pasta do Google Drive ligada a ele. Só continue se o código apareceu no seu computador.', () => juntar(t), 'Ligar') : juntar(t);
     async function juntar(t) {
