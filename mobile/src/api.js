@@ -32,6 +32,7 @@ let fila = Promise.resolve(), copiaDoDia = null;
 const emFila = (fn) => { const p = fila.then(fn); fila = p.catch(() => {}); return p; };
 const copias = async () => (await Filesystem.readdir({ ...PASTA, path: 'copias' }).then(r => r.files.map(f => f.name), () => [])).filter(n => /^dados-.*\.json$/.test(n)).sort();
 async function carregar() {
+  limparSaida();
   await disco.abrir();
   let texto = null;
   try { texto = await disco.lerTexto(DADOS, inteiro); }
@@ -85,21 +86,32 @@ async function documento(imovelId, arquivo) {
   return { uri, imagem: /\.(png|jpe?g|webp)$/i.test(arquivo) ? Capacitor.convertFileSrc(uri) : null };
 }
 const temAqui = (imovelId, arquivo) => disco.tamanhos.has(`anexos/${imovelId}/${arquivo}`);
-/** Relatório em PDF: abre as opções do celular para salvar, imprimir ou enviar. */
-async function salvarPdf(nome, bytes) {
-  const { uri } = await Filesystem.writeFile({ path: nome, directory: Directory.Cache, data: Buffer.from(bytes).toString('base64') });
-  try { await Share.share({ title: nome, files: [uri] }); return true; } catch (e) { if (/cancel/i.test(e.message)) return false; throw e; }
+// só esta pasta pode ser aberta por outro app, e só o arquivo que a pessoa escolheu enviar; o anterior é apagado
+const SAIDA = { path: 'compartilhar', directory: Directory.Cache };
+const limparSaida = () => Filesystem.rmdir({ ...SAIDA, recursive: true }).catch(() => {});
+const nomeDeArquivo = (nome) => { const n = String(nome || 'documento').replace(/[\\/:*?"<>|#%\p{C}]/gu, '-').replace(/^\.+/, '').trim() || 'documento', i = n.lastIndexOf('.'); return i > 0 ? n.slice(0, Math.min(i, 100)) + n.slice(i).slice(0, 12) : n.slice(0, 100); };
+async function enviarParaFora(nome, titulo, preparar) {
+  await limparSaida(); await Filesystem.mkdir({ ...SAIDA, recursive: true });
+  const { uri } = await preparar(`${SAIDA.path}/${nomeDeArquivo(nome)}`);
+  try { await Share.share({ title: titulo || nome, files: [uri], dialogTitle: 'Enviar ou salvar' }); return true; } catch (e) { if (/cancel/i.test(e.message)) return false; throw new Error('Não foi possível abrir as opções de envio'); }
 }
-async function compartilhar(nome, texto, titulo) {
-  const { uri } = await Filesystem.writeFile({ path: nome, directory: Directory.Cache, data: texto, encoding: Encoding.UTF8 });
-  try { await Share.share({ title: titulo || nome, files: [uri] }); return true; } catch (e) { if (/cancel/i.test(e.message)) return false; throw e; }
+const escrever = (data, encoding) => (path) => Filesystem.writeFile({ path, directory: Directory.Cache, data, ...(encoding ? { encoding } : {}) });
+/** Relatório em PDF: abre as opções do celular para salvar, imprimir ou enviar. */
+const salvarPdf = (nome, bytes) => enviarParaFora(nome, nome, escrever(Buffer.from(bytes).toString('base64')));
+const compartilhar = (nome, texto, titulo) => enviarParaFora(nome, titulo, escrever(texto, Encoding.UTF8));
+/** Uma cópia do documento, com o nome original. */
+async function compartilharDocumento(imovelId, arquivo, nome) {
+  await documento(imovelId, arquivo);
+  return enviarParaFora(nome || arquivo, nome, (to) => Filesystem.copy({ from: caminho(imovelId, arquivo), directory: Directory.Data, to, toDirectory: Directory.Cache }));
 }
 
 // ---------- Google Drive: o mesmo código do computador ----------
 let aoProgredir = () => {};
-const drive = criarDrive({ arquivo: COFRE(), cofre: { cifrar: (t) => t, decifrar: (t) => t }, lista, baixarTudo: false, limite: LIMITE, aceitarLocal: TESTE,
+const drive = criarDrive({ arquivo: COFRE(), cofre: { cifrar: (t) => t, decifrar: (t) => t }, lista, baixarTudo: false, limite: LIMITE, aceitarLocal: TESTE, aparelho: esteCelular,
   aoSair: async (chaves) => { for (const k of chaves) await disco.apagarDocumento('anexos/' + k); } });
 function COFRE() { return 'drive.dat'; }
+let nomeDoCelular = null;
+async function esteCelular() { nomeDoCelular ||= (await Atualizador.aparelho().catch(() => null))?.nome || 'Celular'; return { nome: nomeDoCelular, tipo: 'celular', versao: VERSAO }; }
 const comDisco = (fn) => async (...a) => { const r = await fn(...a); await disco.descarregar(); return r; };
 
 // ---------- índices ----------
@@ -133,9 +145,9 @@ window.api = {
   verificarAtualizacao, aoAtualizar: (fn) => { if (Capacitor.getPlatform() === 'android') Atualizador.addListener('andamento', fn); },
   atualizar: async () => { if (!versaoNova?.arquivo) throw new Error('Verifique de novo se há versão nova'); await fila; await disco.descarregar(); await Atualizador.atualizar(versaoNova.arquivo); }, abrirGitHub: abrirFora, abrirComentario: abrirFora,
   tema: async () => true, fechar: async () => {}, notificar: async () => false, inicioAuto: async () => false, sinduscons: async () => [],
-  drive: { status: async () => drive.status(), entrar: comDisco(drive.entrar), desconectar: comDisco(async () => drive.desconectar()), copias: async () => [],
+  drive: { status: async () => drive.status(), entrar: comDisco(drive.entrar), desconectar: comDisco(async () => drive.desconectar()), tirar: comDisco(drive.tirar), copias: async () => [],
     enviar: comDisco((dados, forcar, resumo, conferir) => drive.enviar(dados, forcar, resumo, conferir, (p) => aoProgredir(p))), aoProgredir: (fn) => { aoProgredir = fn; } },
-  anexar, escolher: () => escolherArquivos(EXTENSOES.map(e => '.' + e).join(',') + ',image/*,application/pdf', false), guardarDocumento, documento, temAqui, abrirNoSistema: (uri) => FileViewer.openDocumentFromLocalPath({ path: uri }), compartilharArquivo: (uri, nome) => Share.share({ title: nome, files: [uri] }).catch(() => {}),
+  anexar, escolher: () => escolherArquivos(EXTENSOES.map(e => '.' + e).join(',') + ',image/*,application/pdf', false), guardarDocumento, documento, temAqui, abrirNoSistema: (uri) => FileViewer.openDocumentFromLocalPath({ path: uri }), compartilharDocumento,
   abrirAnexo: (imovelId, arquivo) => window.api.verDocumento(imovelId, arquivo),
   removerAnexo: async (imovelId, arquivo) => { await disco.apagarDocumento(caminho(imovelId, arquivo)); drive.excluir(`${imovelId}/${arquivo}`); await disco.descarregar(); },
   salvarPdf, copiar: (texto) => navigator.clipboard.writeText(texto), imagem: async (imovelId, arquivo) => (await documento(imovelId, arquivo)).imagem,

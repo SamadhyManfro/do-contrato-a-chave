@@ -14,6 +14,18 @@ const LOTE = 6 * 1024 * 1024, LOTE_DOCS = 10; // documentos pequenos vão juntos
 const PESO = 300 * 1024; // tempo fixo de cada documento ou pedido, em bytes, para a barra andar por igual
 const hoje = () => new Date().toLocaleDateString('sv'); // AAAA-MM-DD no horário local
 const vazio = (d) => !d?.imoveis?.length && !d?.remessas?.length;
+const UMA_HORA = 3600 * 1000;
+/** Aparelhos ligados à mesma pasta. A lista vai junto do arquivo de dados; o que vem de lá é conferido antes de usar. */
+function conferirAparelhos(l) {
+  const texto = (x, n) => String(x ?? '').replace(/\p{C}/gu, '').trim().slice(0, n), data = (x) => { const t = Date.parse(x); return t > 0 && t < Date.now() + 24 * UMA_HORA ? new Date(t).toISOString() : ''; };
+  return (Array.isArray(l) ? l : []).filter(x => /^[a-f0-9]{12}$/.test(x?.id) && data(x.visto)).slice(0, 60).map(x => ({ id: x.id, nome: texto(x.nome, 60) || 'Sem nome', tipo: x.tipo === 'celular' ? 'celular' : 'computador', versao: texto(x.versao, 20), visto: data(x.visto), ...(data(x.fora) ? { fora: data(x.fora) } : {}) }));
+}
+/** De cada aparelho vale a notícia mais nova. `fora`: quando a pessoa o tirou da lista; ele volta se sincronizar de novo. */
+function juntarAparelhos(...listas) {
+  const m = new Map();
+  for (const x of listas.flatMap(conferirAparelhos)) { const y = m.get(x.id), fora = [x.fora, y?.fora].filter(Boolean).sort().at(-1); m.set(x.id, { ...(y && y.visto >= x.visto ? y : x), ...(fora ? { fora } : {}) }); }
+  return [...m.values()].sort((a, b) => b.visto.localeCompare(a.visto)).slice(0, 30);
+}
 const tamanho = (arq) => { try { return fs.statSync(arq).size; } catch { return -1; } };
 
 /** Tira do link o código da pasta. Aceita também o link com "u/0" e com "?usp=sharing". */
@@ -44,8 +56,9 @@ async function emParalelo(lista, n, fn) {
 /**
  * @param o.arquivo  onde guardar a conexão      @param o.cofre  { cifrar(texto) → base64, decifrar }
  * @param o.lista    (dados) → [{ chave, caminho, nome }] dos documentos
+ * @param o.aparelho () → { nome, tipo, versao } deste aparelho, para a lista que a pessoa vê
  */
-module.exports = function criarDrive({ arquivo, cofre, lista, organizar = () => {}, aoSair = async () => {}, baixarTudo = true, aceitarLocal = false, limite = LIMITE }) {
+module.exports = function criarDrive({ arquivo, cofre, lista, aparelho = () => null, organizar = () => {}, aoSair = async () => {}, baixarTudo = true, aceitarLocal = false, limite = LIMITE }) {
   let fila = Promise.resolve();
   const registro = criarRegistro(path.join(path.dirname(arquivo), 'registro.json'), cofre);
   const emFila = (fn) => { const p = fila.then(fn); fila = p.catch(() => {}); return p; };
@@ -68,7 +81,8 @@ module.exports = function criarDrive({ arquivo, cofre, lista, organizar = () => 
   const anotar = (sessao, mudancas) => { const c = ler(); if (c.sessao === sessao) gravar({ ...c, ...mudancas }); };
   function status() { // a chave e o endereço nunca vão para a tela
     const c = ler(), link = (id) => id ? `https://drive.google.com/drive/folders/${id}` : '';
-    return { conectado: !!c.url, pasta: c.pasta ? { nome: c.pasta.nome, link: link(c.pasta.id) } : null, preparada: link(c.preparo?.pasta), codigoAntigo: !!c.url && (c.codigo || 1) < CODIGO,
+    const aparelhos = !c.url ? [] : conferirAparelhos(c.aparelhos).filter(x => x.id === c.aparelho || !x.fora || x.visto > x.fora).map(({ fora, ...x }) => ({ ...x, este: x.id === c.aparelho }));
+    return { conectado: !!c.url, aparelhos, pasta: c.pasta ? { nome: c.pasta.nome, link: link(c.pasta.id) } : null, preparada: link(c.preparo?.pasta), codigoAntigo: !!c.url && (c.codigo || 1) < CODIGO,
       registro: c.registro ? `https://docs.google.com/spreadsheets/d/${c.registro}` : '', registroErro: c.registroErro || null, ultimoEnvio: c.ultimoEnvio || null, ultimoErro: c.ultimoErro || null, grandes: c.grandes || [] };
   }
 
@@ -103,13 +117,13 @@ module.exports = function criarDrive({ arquivo, cofre, lista, organizar = () => 
     if (!preparo) throw new Error('Cole primeiro o link da pasta e copie o código');
     const r = await pedir({ url, chave: preparo.chave }, 'testar');
     if (typeof r.pasta !== 'string') throw new Error('Este endereço é de outro código. Confira se copiou o código por esta janela');
-    const { pc } = ler();
+    const { pc, aparelho: id } = ler();
     registro.limpar(); comuns.limpar(); // pasta nova: o histórico começa de novo
-    gravar({ pc: pc || randomBytes(6).toString('hex'), sessao: randomBytes(8).toString('hex'), url, chave: preparo.chave, codigo: r.codigo || 1, pasta: { id: preparo.pasta, nome: r.pasta } });
+    gravar({ pc: pc || randomBytes(6).toString('hex'), aparelho: id, sessao: randomBytes(8).toString('hex'), url, chave: preparo.chave, codigo: r.codigo || 1, pasta: { id: preparo.pasta, nome: r.pasta } });
     return status();
   });
   /** Esquece a conexão neste computador. O que já está no Drive continua lá. */
-  function desconectar() { gravar({ pc: ler().pc }); registro.limpar(); comuns.limpar(); return status(); }
+  function desconectar() { const { pc, aparelho: id } = ler(); gravar({ pc, aparelho: id }); registro.limpar(); comuns.limpar(); return status(); }
 
   // ---------- envio ----------
   /** Documento excluído no app: sai do Drive no próximo envio, depois que os dados sem ele estiverem gravados. */
@@ -125,7 +139,13 @@ module.exports = function criarDrive({ arquivo, cofre, lista, organizar = () => 
     const c = ler();
     if (!c.url) return { ok: false, desconectado: true };
     if (vazio(dados) && !c.ultimoEnvio && !c.ligado) return { ok: true, vazio: true }; // computador novo: primeiro restaurar, não enviar dados vazios
-    const { mesclar, essencia, paraEnviar } = await import('../renderer/sincronia.mjs');
+    if (!c.aparelho) { c.aparelho = randomBytes(6).toString('hex'); gravar(c); }
+    const eu = await aparelho(), notar = () => { if (eu) aparelhos = juntarAparelhos(aparelhos, [{ ...eu, id: c.aparelho, visto: new Date().toISOString() }]); };
+    let aparelhos = conferirAparelhos(c.aparelhos); delete dados.aparelhos;
+    const naLista = aparelhos.find(x => x.id === c.aparelho);
+    // só ao abrir, e no máximo uma vez por hora, a lista de aparelhos é motivo para gravar no Drive sem outra alteração
+    const avisar = !!c.tirou || (conferir && !!eu && (!naLista || naLista.nome !== eu.nome || naLista.versao !== eu.versao || Date.now() - Date.parse(naLista.visto) > UMA_HORA));
+    const { mesclar, essencia, paraEnviar, canonico } = await import('../renderer/sincronia.mjs');
     const lotes = registro.preparar(dados), versao = dados.sinc || (c.ligado ? 'nenhuma' : 'antiga'); // o que mudou aqui, antes de juntar com o que veio de fora
     let atual = dados, rev = versao, juntou = false, enviados = new Set(c.enviados), codigoLa = c.codigo || 1, hashLa = c.hash;
     const medir = () => {
@@ -141,9 +161,12 @@ module.exports = function criarDrive({ arquivo, cofre, lista, organizar = () => 
     const receber = async (novo, noDrive) => {
       let deles; try { deles = JSON.parse(novo.texto); } catch { /* tratado abaixo */ }
       if (!Array.isArray(deles?.imoveis)) throw new Error('O arquivo de dados no Google Drive está danificado. Abra o histórico de versões dele no Drive e volte à versão anterior');
+      aparelhos = juntarAparelhos(aparelhos, deles.aparelhos); delete deles.aparelhos;
       if (ler().tentativas?.includes(novo.rev)) { rev = atual.sinc = novo.rev; comuns.guardar(rev, deles, [versao]); return; } // foi este computador que gravou; só a resposta tinha se perdido
       const antes = atual;
       atual = mesclar(comuns.ler()[rev], antes, deles);
+      const igualAoDaqui = ({ sinc, ...d }) => canonico(d);
+      if (igualAoDaqui(atual) === igualAoDaqui(antes)) { atual = antes; rev = atual.sinc = novo.rev; comuns.guardar(rev, deles, [versao]); return; } // o outro só avisou que está sincronizando
       const ficou = new Set(lista(atual).map(d => d.chave));
       await aoSair(lista(antes).filter(d => !ficou.has(d.chave)).map(d => d.chave));
       const faltam = baixarTudo ? lista(atual).filter(d => !fs.existsSync(d.caminho)) : []; // o celular baixa cada documento só quando a pessoa abre
@@ -158,7 +181,7 @@ module.exports = function criarDrive({ arquivo, cofre, lista, organizar = () => 
       comuns.guardar(rev, deles, [versao]);
       if (essencia(atual) === essencia(deles)) hashLa = createHash('sha256').update(paraEnviar(atual)).digest('hex'); // só recebeu: não há o que devolver
     };
-    const volta = () => juntou ? { dados: atual } : rev !== versao ? { rev } : {}; // o que a tela precisa guardar
+    const volta = () => juntou ? { dados: atual, mudou: essencia(atual) !== essencia(dados) } : rev !== versao ? { rev } : {}; // o que a tela precisa guardar
     let m = medir();
     if (m.igual && !conferir) return { ok: true, igual: true };
     const soConferia = m.igual;
@@ -176,10 +199,10 @@ module.exports = function criarDrive({ arquivo, cofre, lista, organizar = () => 
           m = medir();
         }
         const semDados = m.igual && !(r.copias || (await pedir(c, 'copias')).copias).some(x => ehMinha(x, c));
-        if (m.igual && !repostos && !semDados) {
-          if (!juntou) return { ok: true, igual: true, ...volta() };
-          anotar(c.sessao, { codigo: codigoLa, hash: m.hash, arrumado: m.arrumado, enviados: [...enviados], ultimoEnvio: new Date().toISOString(), ultimoErro: null });
-          return { ok: true, dados: atual };
+        if (m.igual && !repostos && !semDados && !avisar) {
+          if (!juntou) { anotar(c.sessao, { aparelhos }); return { ok: true, igual: true, ...volta() }; }
+          anotar(c.sessao, { aparelhos, codigo: codigoLa, hash: m.hash, arrumado: m.arrumado, enviados: [...enviados], ultimoEnvio: new Date().toISOString(), ultimoErro: null });
+          return { ok: true, ...volta() };
         }
         if (semDados) repostos++;
       }
@@ -203,7 +226,8 @@ module.exports = function criarDrive({ arquivo, cofre, lista, organizar = () => 
         await emParalelo(emLotes(faltam, codigoLa >= 6), codigoLa >= 6 ? 3 : 2, mandar);
         const nova = randomBytes(8).toString('hex');
         if (!juntou) anotar(c.sessao, { tentativas: [...(ler().tentativas || []), nova].slice(-20) });
-        r = await pedir(c, 'dados', { dia: hoje(), pc: c.pc, imoveis: atual.imoveis?.length || 0, texto: m.texto, base: rev, rev: nova, registro: { lotes, resumo: juntou ? null : resumo, quando: criarRegistro.serial() } });
+        notar();
+        r = await pedir(c, 'dados', { dia: hoje(), pc: c.pc, imoveis: atual.imoveis?.length || 0, texto: JSON.stringify({ ...JSON.parse(m.texto), aparelhos }, null, 2), base: rev, rev: nova, registro: { lotes, resumo: juntou ? null : resumo, quando: criarRegistro.serial() } });
         if (!r.conflito) { if (r.codigo >= 7) { rev = atual.sinc = nova; comuns.guardar(nova, JSON.parse(m.texto), [versao]); anotar(c.sessao, { tentativas: [] }); } break; }
         if (vez >= 4) throw new Error('Outro aparelho está salvando ao mesmo tempo. O app tenta de novo na próxima alteração');
         codigoLa = r.codigo || codigoLa;
@@ -223,7 +247,7 @@ module.exports = function criarDrive({ arquivo, cofre, lista, organizar = () => 
       }
       const registroErro = !r.registroErro ? null : /permiss/i.test(r.registroErro) ? 'falta autorizar o Google Planilhas' : r.registroErro;
       // juntou: o resumo da planilha ainda é o de antes; sem o hash, a tela manda de novo com o resumo certo
-      anotar(c.sessao, { codigo: r.codigo || 1, registro: /^[\w-]{10,100}$/.test(r.registro?.id || '') ? r.registro.id : c.registro, registroErro, hash: juntou ? null : m.hash, arrumado: r.codigo >= 3 ? arrumado : null, enviados: [...enviados], grandes: m.grandes, ultimoEnvio: new Date().toISOString(), ultimoErro: null });
+      anotar(c.sessao, { aparelhos, tirou: false, codigo: r.codigo || 1, registro: /^[\w-]{10,100}$/.test(r.registro?.id || '') ? r.registro.id : c.registro, registroErro, hash: juntou ? null : m.hash, arrumado: r.codigo >= 3 ? arrumado : null, enviados: [...enviados], grandes: m.grandes, ultimoEnvio: new Date().toISOString(), ultimoErro: null });
       return { ok: true, ...(repostos ? { repostos } : {}), ...volta() };
     } catch (e) {
       if (soConferia && e.semRede) return { ok: true, igual: true }; // era só uma conferência, e o que havia para salvar já foi salvo
@@ -233,6 +257,12 @@ module.exports = function criarDrive({ arquivo, cofre, lista, organizar = () => 
   });
 
   // ---------- celular ----------
+  /** Tira um aparelho antigo da lista. Não corta o acesso dele: quem faz isso é refazer a conexão. */
+  const tirar = (id) => emFila(async () => {
+    const c = ler(), agora = new Date().toISOString();
+    if (c.url && id !== c.aparelho) gravar({ ...c, tirou: true, aparelhos: conferirAparelhos(c.aparelhos).map(x => x.id === id ? { ...x, fora: agora } : x) });
+    return status();
+  });
   /** Código que liga um celular à mesma pasta e aos mesmos dados. É uma senha: só sai daqui quando a pessoa pede. */
   function ligacao() {
     const c = ler();
@@ -250,7 +280,7 @@ module.exports = function criarDrive({ arquivo, cofre, lista, organizar = () => 
     const r = await pedir({ url: x.u, chave: x.k }, 'testar');
     if ((r.codigo || 1) < 7) throw new Error('No computador, atualize antes o código do Google');
     registro.limpar(); comuns.limpar(); registro.assumir({});
-    gravar({ pc: x.p, sessao: randomBytes(8).toString('hex'), url: x.u, chave: x.k, codigo: r.codigo, pasta: { id: '', nome: String(r.pasta || '') }, ligado: true });
+    gravar({ pc: x.p, aparelho: ler().aparelho, sessao: randomBytes(8).toString('hex'), url: x.u, chave: x.k, codigo: r.codigo, pasta: { id: '', nome: String(r.pasta || '') }, ligado: true });
     return status();
   });
   /** Um documento que está no Drive e ainda não neste aparelho. */
@@ -294,11 +324,12 @@ module.exports = function criarDrive({ arquivo, cofre, lista, organizar = () => 
     const c = ler();
     let dados; try { dados = JSON.parse((await baixar(c, String(id))).toString('utf8')); } catch (e) { throw e instanceof SyntaxError ? new Error('Este arquivo não parece uma cópia do app') : e; }
     if (!Array.isArray(dados?.imoveis)) throw new Error('Este arquivo não parece uma cópia do app');
+    delete dados.aparelhos;
     const faltam = lista(dados).filter(d => !fs.existsSync(d.caminho));
     const naoAchados = faltam.length ? await trazer(c, faltam, (await pedir(c, 'documentos')).documentos) : 0;
     return { dados, documentos: faltam.length - naoAchados, naoAchados };
   });
 
-  return { status, script, scriptAtual, avisarTroca: registro.avisar, conectar, desconectar, excluir, enviar, ligacao, entrar, buscar, copias, restaurar };
+  return { status, script, scriptAtual, avisarTroca: registro.avisar, conectar, desconectar, excluir, enviar, ligacao, tirar, entrar, buscar, copias, restaurar };
 };
 module.exports.idDaPasta = idDaPasta;

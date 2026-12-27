@@ -26,7 +26,7 @@ Na primeira vez, o Windows pode avisar "O Windows protegeu o computador", porque
 Baixe `DoContratoAChave-<versão>.apk` na página [Releases](https://github.com/SamadhyManfro/do-contrato-a-chave/releases) pelo próprio celular e abra o arquivo. O app não está na Play Store, então o Android pede para permitir a instalação por essa fonte. Funciona do Android 8 em diante. Quando sai uma versão nova, o app avisa e o botão **Atualizar** baixa o arquivo dos Releases, confere o SHA-256 e abre a instalação do Android. A versão nova substitui a antiga e mantém os dados. Na primeira vez, o Android pede para permitir a instalação por este app.
 
 - **Dar baixa** nas parcelas e ver a agenda, a previsão, o financiamento e a análise de venda.
-- **Ler o código** de barras do boleto ou o QR code do Pix e copiar para o app do banco.
+- **Ler o código** de barras do boleto ou o QR code do Pix e copiar para o app do banco. Não precisa enquadrar: o app procura o código na imagem inteira, mesmo torto.
 - **Fotografar** boletos e comprovantes, ou escolher um arquivo.
 - **Avisos de vencimento** por volta das 9h, mesmo com o app fechado e sem internet. Dá para esconder o valor.
 - **Bloqueio** por digital, rosto ou senha do aparelho (Configurações). A lista de apps recentes não mostra os valores (Android 13 ou mais novo).
@@ -35,7 +35,9 @@ Baixe `DoContratoAChave-<versão>.apk` na página [Releases](https://github.com/
 
 **Como a sincronização funciona:** os aparelhos leem e gravam o mesmo arquivo na pasta do Drive. O que mudou em cada um é juntado, item por item. Se os dois mudaram o mesmo campo, vale o que foi salvo por último. O celular recebe as alterações ao abrir, ao voltar para o app e ao salvar; o computador, ao abrir, ao salvar e em **Sincronizar agora**. Os documentos ficam no Drive e são baixados quando a pessoa abre.
 
-O app do **iPhone** usa o mesmo código e está preparado em `mobile/ios`, mas ainda não foi compilado nem testado. Veja [mobile/README.md](mobile/README.md).
+**Ver os aparelhos:** **Aparelhos sincronizando** (Configurações, no computador e no celular) mostra o nome, a versão e a última sincronização de cada um. Um aparelho aparece depois de abrir o app na versão 0.12.0 ou mais nova. **Tirar** só limpa a lista; para cortar o acesso de um celular perdido, siga as instruções dessa janela.
+
+O app do **iPhone** está pausado: o projeto em `mobile/ios` compila, mas nunca foi testado em um aparelho. Veja [mobile/README.md](mobile/README.md).
 
 ## Para desenvolver
 - `npm install` e depois `npm start` (ou dois cliques em `Abrir Do Contrato a Chave.cmd`)
@@ -98,4 +100,4 @@ Com o app vazio, o Painel mostra **Restaurar uma cópia** (também em **Configur
 No app, **Enviar comentário** abre uma Issue já preenchida neste repositório. Quem comenta envia com a própria conta do GitHub; o app não guarda nenhuma senha.
 
 ## Licença
-Código sob licença MIT. Ícone baseado no Tabler Icons (MIT).
+Código sob licença MIT. Ícone baseado no Tabler Icons (MIT). Leitor de códigos do celular: zxing-wasm (MIT) e zxing-cpp (Apache 2.0).

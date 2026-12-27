@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.Settings;
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.FileProvider;
@@ -43,9 +44,17 @@ public class Atualizador extends Plugin {
     }
 
     private boolean origemAceita(String url) {
-        if (url.startsWith(ORIGEM)) return true;
+        if (url.startsWith(ORIGEM) && url.substring(ORIGEM.length()).matches("v[0-9.]+/[A-Za-z0-9.-]+\\.apk") && !url.contains("..")) return true;
         boolean teste = (getContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         return teste && url.startsWith("http://127.0.0.1:");
+    }
+
+    /** Nome que aparece na lista de aparelhos sincronizando. */
+    @PluginMethod
+    public void aparelho(PluginCall call) {
+        String nome = Settings.Global.getString(getContext().getContentResolver(), Settings.Global.DEVICE_NAME);
+        if (nome == null || nome.trim().isEmpty()) nome = Build.MANUFACTURER + " " + Build.MODEL;
+        call.resolve(new JSObject().put("nome", nome));
     }
 
     @PluginMethod

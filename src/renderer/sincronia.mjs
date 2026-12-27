@@ -8,6 +8,7 @@
 
 // escolhas de cada aparelho: não passam para o outro
 const SO_DAQUI = ['tema', 'backupNuvem', 'pedirBackup', 'atualizacoes', 'movel'];
+const PERIGOSA = '__proto__'; // num arquivo adulterado, este nome mexeria no próprio JavaScript do app
 const objeto = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 /** Texto igual para conteúdos iguais, sem depender da ordem dos campos. Campo vazio e campo ausente contam como iguais. */
 export const canonico = (v) => JSON.stringify(v, (_k, x) => objeto(x) ? Object.fromEntries(Object.keys(x).sort().filter(k => x[k] !== undefined).map(k => [k, x[k]])) : x) ?? '';
@@ -28,7 +29,7 @@ function juntar(base, meu, deles) {
   if (Array.isArray(meu) && Array.isArray(deles)) return juntarLista(base, meu, deles);
   if (objeto(meu) && objeto(deles)) {
     const b = objeto(base) ? base : {}, r = {};
-    for (const k of new Set([...Object.keys(deles), ...Object.keys(meu)])) { const v = juntar(b[k], meu[k], deles[k]); if (v !== undefined) r[k] = v; }
+    for (const k of new Set([...Object.keys(deles), ...Object.keys(meu)])) { if (k === PERIGOSA) continue; const v = juntar(b[k], meu[k], deles[k]); if (v !== undefined) r[k] = v; }
     return r;
   }
   return meu;
@@ -50,7 +51,7 @@ function juntarIndices(base = {}, meu = {}, deles = {}) {
 
 /** @param base última versão em comum (null na primeira vez)  @param meu dados deste aparelho  @param deles o que está no Drive */
 export function mesclar(base, meu, deles) {
-  const partes = (d) => { const { indices, settings = {}, sinc, ...resto } = d || {}, comuns = { ...settings }; for (const k of SO_DAQUI) delete comuns[k]; if (comuns.alertas) { comuns.alertas = { ...comuns.alertas }; delete comuns.alertas.ultimaNotificacao; } return { indices, comuns, resto: semLugar(resto) }; };
+  const partes = (d) => { const { indices, settings = {}, sinc, aparelhos, ...resto } = d || {}, comuns = { ...settings }; for (const k of SO_DAQUI) delete comuns[k]; if (comuns.alertas) { comuns.alertas = { ...comuns.alertas }; delete comuns.alertas.ultimaNotificacao; } return { indices, comuns, resto: semLugar(resto) }; };
   const b = partes(base), m = partes(meu), d = partes(deles);
   const r = juntar(base ? b.resto : undefined, m.resto, d.resto), settings = juntar(base ? b.comuns : undefined, m.comuns, d.comuns);
   for (const k of SO_DAQUI) if (meu.settings?.[k] !== undefined) settings[k] = meu.settings[k];
@@ -62,13 +63,13 @@ export function mesclar(base, meu, deles) {
 
 /** O que importa para os outros aparelhos. Se for igual ao que está no Drive, não há nada para enviar. */
 export function essencia(dados) {
-  const { indices = {}, settings = {}, sinc, ...resto } = dados, comuns = { ...settings, alertas: { ...settings.alertas } };
+  const { indices = {}, settings = {}, sinc, aparelhos, ...resto } = dados, comuns = { ...settings, alertas: { ...settings.alertas } };
   for (const k of SO_DAQUI) delete comuns[k];
   delete comuns.alertas.ultimaNotificacao;
   return canonico({ ...semLugar(resto), settings: comuns, manuais: Object.fromEntries(Object.entries(indices).filter(([, s]) => Object.keys(s?.manuais || {}).length).map(([k, s]) => [k, s.manuais])) });
 }
-/** O texto que vai para o Drive: sem a marca de versão, que é de cada aparelho. */
-export const paraEnviar = ({ sinc, ...d }) => JSON.stringify(d, null, 2);
+/** O texto que vai para o Drive: sem a marca de versão, que é de cada aparelho, e sem a lista de aparelhos, que o drive.js põe depois. */
+export const paraEnviar = ({ sinc, aparelhos, ...d }) => JSON.stringify(d, null, 2);
 
 /** Troca o conteúdo de `alvo` pelo de `novo` sem trocar os objetos: um formulário aberto continua ligado à mesma parcela. */
 export function trocarNoLugar(alvo, novo) {
@@ -78,6 +79,6 @@ export function trocarNoLugar(alvo, novo) {
     return alvo;
   }
   for (const k of Object.keys(alvo)) if (!(k in novo)) delete alvo[k];
-  for (const [k, v] of Object.entries(novo)) alvo[k] = (objeto(v) && objeto(alvo[k])) || (Array.isArray(v) && Array.isArray(alvo[k])) ? trocarNoLugar(alvo[k], v) : v;
+  for (const [k, v] of Object.entries(novo)) if (k !== PERIGOSA) alvo[k] = (objeto(v) && objeto(alvo[k])) || (Array.isArray(v) && Array.isArray(alvo[k])) ? trocarNoLugar(alvo[k], v) : v;
   return alvo;
 }

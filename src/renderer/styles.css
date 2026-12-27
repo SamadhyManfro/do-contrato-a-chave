@@ -315,7 +315,7 @@ body.inicio #sidebar { display: none; }
 
 /* QR code que liga o celular: sempre preto no branco, para a câmera ler também no tema escuro */
 .qr-caixa { display: flex; justify-content: center; margin: 12px 0; }
-.qr { width: 300px; height: 300px; background: #fff; border-radius: 8px; fill: #000; shape-rendering: crispEdges; }
+.qr { width: min(380px, 52vh); height: min(380px, 52vh); background: #fff; border-radius: 8px; fill: #000; shape-rendering: crispEdges; }
 
 /* conferência da cobrança, antecipação e distrato */
 .conferencia .note { margin: 0 0 8px; }
@@ -338,3 +338,9 @@ body.inicio #sidebar { display: none; }
 .comodo .badge { margin-left: 8px; }
 .texto-ir p { margin: 6px 0 10px; padding: 10px 12px; background: var(--surface-2); border-radius: 6px; line-height: 1.45; user-select: text; }
 .kv + .note, .kv + .texto-ir, .note + .texto-ir { margin-top: 14px; }
+.aparelhos { display: grid; gap: 8px; margin-bottom: 12px; }
+.aparelho { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line, rgba(128, 140, 155, .35)); border-radius: 10px; }
+.aparelho-icone { flex: none; width: 26px; height: 26px; color: var(--accent); }
+.aparelho-texto { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.aparelho-texto small { display: block; }
+.aparelho .este { margin-left: 8px; padding: 1px 8px; border: 1px solid currentColor; border-radius: 99px; font-size: 11px; white-space: nowrap; color: var(--accent); }

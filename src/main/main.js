@@ -695,6 +695,7 @@ const drive = criarDrive({
     decifrar: (t) => safeStorage.decryptString(Buffer.from(t, 'base64')),
   },
   lista: anexos.lista,
+  aparelho: () => ({ nome: os.hostname(), tipo: 'computador', versao: pkg.version }),
   organizar: anexos.organizar,
   aoSair: async (chaves) => { for (const k of chaves) await excluirDaqui(...k.split('/')); }, // excluídos em outro aparelho
 });
@@ -714,10 +715,14 @@ ipcMain.handle('drive:enviar', (e, dados, forcar, resumo, conferir) => { anexos.
 // QR code para ligar o celular: só os quadradinhos vão para a tela; o texto vai para a área de transferência se a pessoa pedir
 ipcMain.handle('drive:celular', (_e, copiar) => {
   const texto = drive.ligacao();
-  if (copiar) { if (SMOKE_DIR) fs.writeFileSync(path.join(SMOKE_DIR, 'ligacao.txt'), texto); else clipboard.writeText(texto); return true; }
-  const qr = require('qrcode-generator')(0, 'M'); qr.addData(texto); qr.make();
+  if (copiar) { if (SMOKE_DIR) fs.writeFileSync(path.join(SMOKE_DIR, 'ligacao.txt'), texto); else { // é uma senha: não fica esquecida na área de transferência
+    clipboard.writeText(texto); setTimeout(() => { if (clipboard.readText() === texto) clipboard.clear(); }, 2 * 60000);
+  } return true; }
+  const qr = require('qrcode-generator')(0, 'L'); // menos quadradinhos: cada um fica maior e a câmera lê de mais longe
+  qr.addData(texto); qr.make();
   return Array.from({ length: qr.getModuleCount() }, (_, l) => Array.from({ length: qr.getModuleCount() }, (_, k) => qr.isDark(l, k) ? 1 : 0).join(''));
 });
+ipcMain.handle('drive:tirar', (_e, id) => drive.tirar(String(id)));
 ipcMain.handle('drive:abrirRegistro', async () => { const { registro } = drive.status(); if (registro && !SMOKE_DIR) await shell.openExternal(registro); });
 // a tela pergunta antes de fechar com um envio em andamento e chama isto depois da escolha
 ipcMain.handle('app:fechar', (e) => BrowserWindow.fromWebContents(e.sender)?.close());

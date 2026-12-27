@@ -1,6 +1,6 @@
 // Telas do celular. As contas, as janelas e as telas mais longas são as mesmas do computador (src/renderer/app.js).
 import { App } from '@capacitor/app';
-import { abrirCamera } from './camera.js';
+import { abrirCamera, prepararLeitor, soltarLeitor } from './camera.js';
 import * as avisos from './avisos.js';
 import * as bloqueio from './bloqueio.js';
 import { lerCodigo } from '../../src/renderer/pagamento.js';
@@ -185,8 +185,9 @@ export function criarTelas(T) {
     try {
       if (!api.temAqui(imovelId, arquivo)) toast('Buscando no Google Drive…');
       const d = await api.documento(imovelId, arquivo);
-      if (!d.imagem) return await api.abrirNoSistema(d.uri).catch(() => api.compartilharArquivo(d.uri, a?.nome));
-      const v = h('div', { class: 'visor', role: 'dialog', 'aria-label': a?.nome || 'Documento' }, h('div', { class: 'visor-topo' }, h('span', { class: 'cresce' }, a?.nome || ''), h('button', { class: 'btn', onclick: () => api.compartilharArquivo(d.uri, a?.nome) }, 'Compartilhar'), h('button', { class: 'btn', onclick: () => v.remove() }, 'Fechar')), h('div', { class: 'visor-foto' }, h('img', { src: d.imagem, alt: a?.nome || '' })));
+      const enviar = () => api.compartilharDocumento(imovelId, arquivo, a?.nome).catch(e => toast(msgErro(e)));
+      if (!d.imagem) return await api.abrirNoSistema(d.uri).catch(enviar);
+      const v = h('div', { class: 'visor', role: 'dialog', 'aria-label': a?.nome || 'Documento' }, h('div', { class: 'visor-topo' }, h('span', { class: 'cresce' }, a?.nome || ''), h('button', { class: 'btn', onclick: enviar }, 'Compartilhar'), h('button', { class: 'btn', onclick: () => v.remove() }, 'Fechar')), h('div', { class: 'visor-foto' }, h('img', { src: d.imagem, alt: a?.nome || '' })));
       document.body.append(v);
     } catch (e) { toast(msgErro(e)); }
   }
@@ -221,24 +222,35 @@ export function criarTelas(T) {
     return [topo(ref ? 'Nova foto' : 'Novo documento', ref ? categoriaFoto : par ? `${E.TIPOS_PARCELA[par.tipo]} de ${E.fmtMes(par.vencimento)}` : 'Foto pela câmera'), corpo(quadro, acoes, h('label', { class: 'cartao campo' }, h('span', { class: 'rotulo' }, 'Tipo'), tipo), salvar, estado)];
   }
 
+  // ---------- Leitura pela câmera ----------
+  let semAbrir = false; // ao sair do app a tela é refeita, mas a câmera não abre sozinha
+  /** Procura o código na imagem inteira. Devolve o que `aceitar` devolveu, ou null se a pessoa saiu da tela. */
+  async function lerComCamera(caixa, uso, aceitar, dica) {
+    const botao = caixa.firstChild; let c = null, luz = null, demora = null; botao.hidden = true;
+    try {
+      const tela = state.view; c = await abrirCamera(caixa, uso);
+      if (state.view !== tela || !caixa.isConnected) return null;
+      camera?.fechar(); camera = c;
+      if (c.luz) { let acesa = false; luz = h('button', { class: 'luz', 'aria-pressed': 'false', onclick: () => { acesa = !acesa; luz.setAttribute('aria-pressed', acesa); c.luz(acesa).catch(() => {}); } }, 'Lanterna'); caixa.append(luz); }
+      demora = setTimeout(() => { dica.textContent = `Ainda não consegui ler. Aproxime ou afaste devagar, até a imagem ficar nítida${luz ? ', ou acenda a lanterna' : ' e bem iluminada'}.`; }, 8000);
+      return await c.ler(aceitar);
+    } catch (e) { toast(msgErro(e)); return null; }
+    finally { clearTimeout(demora); luz?.remove(); c?.fechar(); if (camera === c) camera = null; botao.hidden = false; }
+  }
+  const sairDaLeitura = () => { camera?.fechar(); camera = null; soltarLeitor(); };
+
   // ---------- Código do boleto ou Pix ----------
   function codigo() {
     const p = imovel(state.view.id), parId = state.view.aba, par = p?.parcelas.find(x => x.id === parId); if (!par) return painel();
-    const vence = E.dataVencimento(p, par.vencimento), dica = h('p', { class: 'fraco centro' }, 'Encha o quadro com o código de barras do boleto ou com o QR code do Pix. Se ficar pequeno, vire o boleto de lado.');
+    const vence = E.dataVencimento(p, par.vencimento), dica = h('p', { class: 'fraco centro' }, 'Aponte para o código de barras do boleto ou para o QR code do Pix. Não precisa enquadrar: o app acha sozinho.');
     const quadro = h('div', { class: 'quadro qr-leitor codigo-leitor' }, h('div', { class: 'moldura vazia' }, h('button', { class: 'folha', onclick: () => ler() }, h('span', { class: 'chamada' }, icone('barras'), 'Toque para ler o código'))), ['a', 'b', 'c', 'd'].map(x => h('i', { class: 'canto ' + x }))), caixa = quadro.firstChild;
-    const fechar = () => { camera?.fechar(); camera = null; };
-    aposSair = fechar;
+    aposSair = sairDaLeitura; prepararLeitor();
     async function ler() {
-      const botao = caixa.firstChild; botao.hidden = true;
-      try {
-        const tela = state.view, c = await abrirCamera(caixa); if (state.view !== tela || !caixa.isConnected) return c.fechar(); camera = c;
-        c.lerPagamento((t) => lerCodigo(t, vence), (r) => {
-          fechar(); const g = X.guardarCodigo(p, parId, r.codigo); if (!g) return;
-          if (g.valor && !g.outroMes && rascunho?.id === parId) rascunho.valor = g.valor;
-          voltar(); toast(g.outroMes ? `Atenção: este boleto vence em ${fmtData(g.outroMes)}` : 'Código lido e guardado');
-        });
-      } catch (e) { botao.hidden = false; toast(msgErro(e)); }
+      const r = await lerComCamera(caixa, 'pagamento', (t) => lerCodigo(t, vence), dica), g = r && X.guardarCodigo(p, parId, r.codigo); if (!g) return;
+      if (g.valor && !g.outroMes && rascunho?.id === parId) rascunho.valor = g.valor;
+      voltar(); toast(g.outroMes ? `Atenção: este boleto vence em ${fmtData(g.outroMes)}` : 'Código lido e guardado');
     }
+    if (!semAbrir) setTimeout(() => { if (caixa.isConnected && !camera) ler(); }); // a pessoa já tocou em "Ler com a câmera"
     return [topo('Ler código', `${E.TIPOS_PARCELA[par.tipo]} de ${E.fmtMes(par.vencimento)}`), corpo(quadro, dica)];
   }
 
@@ -268,14 +280,13 @@ export function criarTelas(T) {
   // ---------- Ligar ao computador ----------
   function ligar() {
     const quadro = h('div', { class: 'quadro qr-leitor' }, h('div', { class: 'moldura vazia' }, h('button', { class: 'folha', onclick: () => ler() }, h('span', { class: 'chamada' }, icone('camera'), 'Ler o código do computador'))), ['a', 'b', 'c', 'd'].map(x => h('i', { class: 'canto ' + x }))), caixa = quadro.firstChild, txt = h('input', { type: 'password', placeholder: 'DCC1.…', autocomplete: 'off', 'aria-label': 'Código de ligação' }), bt = h('button', { class: 'btn largo', onclick: () => entrar(txt.value) }, 'Usar o código colado');
-    aposSair = () => { camera?.fechar(); camera = null; };
+    const dica = h('p', { class: 'fraco centro' }, 'Aponte para o código na tela do computador. Não precisa enquadrar.');
+    aposSair = sairDaLeitura; prepararLeitor();
     let ocupado = false;
-    async function ler() {
-      const botao = caixa.firstChild; botao.hidden = true;
-      try { const tela = state.view, c = await abrirCamera(caixa); if (state.view !== tela || !caixa.isConnected) return c.fechar(); camera = c; c.lerQR((t) => { if (!t.startsWith('DCC1.')) return false; c.fechar(); camera = null; botao.hidden = false; entrar(t); }); }
-      catch (e) { botao.hidden = false; toast(msgErro(e)); }
-    }
-    async function entrar(t) {
+    async function ler() { const t = await lerComCamera(caixa, 'qr', (x) => x.startsWith('DCC1.') ? x : null, dica); if (t) entrar(t); }
+    // um código de outra pessoa levaria os dados daqui para a pasta dela
+    const entrar = (t) => state.data.imoveis.length ? confirmar('Ligar este celular ao computador deste código? Os imóveis que estão aqui vão para a pasta do Google Drive ligada a ele. Só continue se o código apareceu no seu computador.', () => juntar(t), 'Ligar') : juntar(t);
+    async function juntar(t) {
       if (ocupado) return; ocupado = true; bt.disabled = true; toast('Ligando…');
       try {
         gd.status = await api.drive.entrar(t); txt.value = ''; delete state.data.sinc; T.salvar();
@@ -286,7 +297,7 @@ export function criarTelas(T) {
     }
     return [topo('Ligar ao computador', 'Os mesmos imóveis nos dois'), corpo(
       h('div', { class: 'cartao texto' }, h('p', null, 'No app do computador, abra ', h('b', null, 'Configurações'), ' e, no quadro ', h('b', null, 'Celular'), ', clique em ', h('b', null, 'Ligar um celular'), '. Depois, aponte a câmera para o código que aparecer.')),
-      quadro, state.data.imoveis.length ? h('p', { class: 'fraco pequeno' }, 'Os imóveis que já estão neste celular vão se juntar aos do computador.') : null,
+      quadro, dica, state.data.imoveis.length ? h('p', { class: 'fraco pequeno' }, 'Os imóveis que já estão neste celular vão se juntar aos do computador.') : null,
       h('details', { class: 'cartao texto' }, h('summary', null, 'Sem câmera? Colar o código'), field('Código de ligação', txt), bt))];
   }
 
@@ -299,6 +310,7 @@ export function criarTelas(T) {
     return [topo('Configurações', `Versão ${state.versao || ''}`), h('div', { class: 'corpo page-body' },
       h('div', { class: 'cartao texto' }, h('h2', null, 'Sincronização'), s?.conectado ? [h('p', null, 'Pasta: ', h('b', null, s.pasta?.nome || '')), h('p', { class: 'drive-status fraco' }, T.textoDrive()), T.indicadorSalvo(),
         h('button', { class: 'btn primary largo', onclick: () => T.enviarDrive({ conferir: true, forcar: true }).then(r => r?.ok && !r.dados && toast('Tudo sincronizado')) }, 'Sincronizar agora'),
+        h('button', { class: 'btn largo', onclick: T.modalAparelhos }, 'Aparelhos sincronizando'),
         h('button', { class: 'btn largo', onclick: () => confirmar('Desligar este celular do computador? Os imóveis continuam nos dois, mas o que você mudar em um não chega mais ao outro.', async () => { gd.status = await api.drive.desconectar(); T.render(); }, 'Desligar') }, 'Desligar do computador')]
         : [h('p', null, 'Os dados estão só neste celular. Ligue ao computador para ter uma cópia no seu Google Drive.'), h('button', { class: 'btn primary largo', onclick: () => go('ligar') }, 'Ligar ao computador')]),
       h('div', { class: 'cartao texto' }, h('h2', null, 'Avisos de vencimento'), chave('Avisar neste celular', mv.avisar !== false, async (e) => { mv.avisar = e.target.checked; if (e.target.checked) await avisos.pedirPermissao().catch(() => {}); commit(); }, 'Às 9h, mesmo com o app fechado'), chave('Mostrar o valor no aviso', !mv.semValor, (e) => { mv.semValor = !e.target.checked; commit(); }), perm,
@@ -342,7 +354,7 @@ export function criarTelas(T) {
   let ultimaVez = Date.now();
   App.addListener('appStateChange', ({ isActive }) => {
     bloqueio.mudou(isActive);
-    if (!isActive) { ultimaVez = Date.now(); camera?.fechar(); if (camera) { camera = null; ultima = ''; T.render(); } return; }
+    if (!isActive) { ultimaVez = Date.now(); camera?.fechar(); if (camera) { camera = null; ultima = ''; semAbrir = true; T.render(); semAbrir = false; } return; }
     if (state.data && Date.now() - ultimaVez > 30000) { if (!document.activeElement?.matches('input, select, textarea') && !$modal.open) T.render(); T.enviarDrive({ conferir: true }); T.atualizarIndices(); buscarVersao(); }
   });
   avisos.aoTocar(({ imovel: i, parcela }) => { const ir = () => { if (!state.data?.imoveis.length) return setTimeout(ir, 300); if (imovel(i)?.parcelas.some(x => x.id === parcela && !x.pago)) go('pagar', i, parcela); }; ir(); });

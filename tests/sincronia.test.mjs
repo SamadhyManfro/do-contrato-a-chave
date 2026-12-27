@@ -113,3 +113,38 @@ test('sincronia: celular recém-ligado e vazio nunca apaga os dados do computado
   // celular que já tinha um imóvel: ficam os dois
   const C = novo('c'); await C.entrar(A.ligacao()); const so = base(); so.imoveis[0].id = 'im7'; const rc = await C.enviar(so, false, null, true); assert.equal(rc.dados.imoveis.length, 2); assert.equal(JSON.parse(g.vivos('dados')[0].conteudo).imoveis.length, 2);
 });
+
+test('sincronia: arquivo adulterado não mexe no JavaScript do app', () => {
+  const mau = JSON.parse('{"imoveis":[],"settings":{"__proto__":{"invadido":1}},"__proto__":{"invadido":1}}');
+  trocarNoLugar({ imoveis: [], settings: {} }, mau); trocarNoLugar({ imoveis: [], settings: {} }, mesclar(null, { imoveis: [], settings: {} }, mau));
+  assert.equal({}.invadido, undefined);
+});
+
+test('sincronia: lista de aparelhos, sem gravar à toa nem avisar mudança que não houve', async (t) => {
+  let codigo = ''; const g = await criarGoogleFalso(() => codigo), chamadas = g.pedidos, raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'dcc-ap-')), cofre = { cifrar: (x) => x, decifrar: (x) => x };
+  t.after(() => { g.fechar(); fs.rmSync(raiz, { recursive: true, force: true }); });
+  const novo = (n, tipo) => criarDrive({ arquivo: path.join(raiz, n, 'drive.dat'), cofre, aceitarLocal: true, baixarTudo: false, lista: () => [], aparelho: () => ({ nome: n, tipo, versao: '0.12.0' }) }), A = novo('Computador', 'computador'), B = novo('Celular', 'celular');
+  codigo = A.script('https://drive.google.com/drive/folders/pasta-da-pessoa'); await A.conectar(g.base);
+  const nomes = (d) => d.status().aparelhos.map(x => x.nome + (x.este ? '*' : '')).sort();
+  let a = { imoveis: [{ id: 'x1', nome: 'Exemplo', parcelas: [] }], remessas: [], settings: {}, indices: {} }, b = { imoveis: [], remessas: [], settings: {}, indices: {} };
+  const aplicar = (d, r) => { if (r.dados) return structuredClone(r.dados); if (r.rev) d.sinc = r.rev; return d; };
+  a = aplicar(a, await A.enviar(structuredClone(a), true)); assert.deepEqual(nomes(A), ['Computador*']);
+  await B.entrar(A.ligacao()); const rb = await B.enviar(structuredClone(b), false, null, true); assert.equal(rb.mudou, true); b = aplicar(b, rb); b = aplicar(b, await B.enviar(structuredClone(b)));
+  assert.deepEqual(nomes(B), ['Celular*', 'Computador']); assert.equal(b.aparelhos, undefined); assert.equal(b.imoveis.length, 1);
+  const ra = await A.enviar(structuredClone(a), false, null, true); assert.deepEqual([ra.ok, ra.dados, typeof ra.rev], [true, undefined, 'string']); a = aplicar(a, ra); assert.deepEqual(nomes(A), ['Celular', 'Computador*']);
+  // logo depois, abrir de novo não grava nada
+  for (const [d, x] of [[A, a], [B, b], [A, a], [B, b]]) { const n = chamadas.filter(c => c === 'dados').length; Object.assign(x, await d.enviar(structuredClone(x), false, null, true).then(r => r.rev ? { sinc: r.rev } : {})); assert.equal(chamadas.filter(c => c === 'dados').length, n); }
+  await A.tirar(A.status().aparelhos.find(x => !x.este).id); assert.deepEqual(nomes(A), ['Computador*']); a = aplicar(a, await A.enviar(structuredClone(a), false, null, true)); assert.deepEqual(nomes(A), ['Computador*']);
+  b.imoveis[0].nome = 'Mudou'; const r2 = await B.enviar(structuredClone(b)); assert.equal(r2.ok, true); a = aplicar(a, await A.enviar(structuredClone(a), false, null, true)); assert.equal(a.imoveis[0].nome, 'Mudou'); assert.deepEqual(nomes(A), ['Celular', 'Computador*']); // usou de novo: volta
+});
+
+test('sincronia: refazer a conexão na mesma pasta corta o celular perdido e mantém os dados', async (t) => {
+  let codigo = ''; const g = await criarGoogleFalso(() => codigo), raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'dcc-corte-')), cofre = { cifrar: (x) => x, decifrar: (x) => x };
+  t.after(() => { g.fechar(); fs.rmSync(raiz, { recursive: true, force: true }); });
+  const novo = (n) => criarDrive({ arquivo: path.join(raiz, n, 'drive.dat'), cofre, aceitarLocal: true, baixarTudo: false, lista: () => [], aparelho: () => ({ nome: n, tipo: 'celular', versao: '1' }) }), A = novo('pc'), B = novo('perdido'), C = novo('atual'), LINK = 'https://drive.google.com/drive/folders/pasta-da-pessoa';
+  codigo = A.script(LINK); await A.conectar(g.base); let a = base(); a.sinc = (await A.enviar(copia(a), true)).rev; const vazio = () => ({ imoveis: [], remessas: [], settings: {}, indices: {} });
+  await B.entrar(A.ligacao()); assert.equal((await B.enviar(vazio(), false, null, true)).dados.imoveis.length, 1);
+  codigo = A.script(LINK); await A.conectar(g.base); const r = await A.enviar(copia(a), true); assert.equal(r.ok, true); assert.equal((r.dados || a).imoveis.length, 1); assert.equal(g.vivos('dados').length, 1);
+  assert.match((await B.enviar({ ...vazio(), imoveis: [{ id: 'z', nome: 'intruso' }] }, true)).erro, /outra conexão/);
+  await C.entrar(A.ligacao()); assert.equal((await C.enviar(vazio(), false, null, true)).dados.imoveis[0].nome, 'Exemplo');
+});

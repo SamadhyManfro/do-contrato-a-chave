@@ -7,7 +7,8 @@ Usa as mesmas contas, telas longas e ligação com o Google Drive do computador 
 | `src/telas.js`, `src/movel.css` | Telas e visual do celular |
 | `src/api.js` | `window.api` do celular: dados, documentos, índices, Drive |
 | `src/calcos/` | Fazem o papel do `fs`, `path` e `crypto` do Node |
-| `src/camera.js`, `src/avisos.js`, `src/bloqueio.js` | Câmera e QR code, avisos de vencimento, digital/rosto |
+| `src/camera.js`, `src/avisos.js`, `src/bloqueio.js` | Câmera, avisos de vencimento, digital/rosto |
+| `src/leitor.js`, `src/pontos.js` | Leitura de QR code e código de barras (zxing), fora da tela principal para não travar |
 | `montar.mjs` | Junta tudo em `www/` |
 
 `npm install` e `npm test` rodam em qualquer sistema. A versão é a do `package.json` da raiz.
@@ -20,7 +21,7 @@ Precisa de JDK 21 e do SDK do Android (plataforma 37).
 `node montar.mjs --teste` aceita também um servidor em 127.0.0.1, para testar com um Google de mentira. Não use essa montagem em versões publicadas.
 
 ## iPhone
-O projeto está em `ios/` com ícone, tela de abertura e textos de permissão (câmera, Face ID, fotos). **Ainda não foi compilado nem testado.** É preciso um Mac com Xcode:
+O projeto está em `ios/` com ícone, tela de abertura e textos de permissão (câmera, Face ID, fotos). **Pausado:** compila, mas nunca foi testado em um aparelho. Para rodar, é preciso um Mac com Xcode:
 1. `npm install` e `npm run ios` (refaz os atalhos que o Windows não cria)
 2. `npx cap open ios`, escolher a equipe em *Signing & Capabilities* e rodar no aparelho
 

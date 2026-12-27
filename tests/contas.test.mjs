@@ -4,7 +4,6 @@ import * as E from '../src/renderer/engine.js';
 import * as C from '../src/renderer/contas.js';
 import { lerCodigo, formatarCodigo } from '../src/renderer/pagamento.js';
 import { criarPdf } from '../src/renderer/pdf.js';
-import { lerLinha, lerImagem } from '../mobile/src/barras.js';
 
 const perto = (a, b, tol = 0.01) => assert.ok(Math.abs(a - b) <= tol, `${a} ≠ ${b}`);
 // índice que sobe 1% ao mês, publicado até jun/2026; CDI de 1% ao mês
@@ -107,22 +106,6 @@ test('códigos de pagamento: boleto, conta e Pix, e recusa quando há erro de di
   assert.equal(lerCodigo('846700000017435900240209024050002435842210108119', '2026-01-01').tipo, 'conta');
   assert.deepEqual([lerCodigo(PIX).tipo, lerCodigo(PIX).nome], ['pix', 'Fulano de Tal']); assert.equal(lerCodigo(PIX.replace('Fulano', 'Fulana')), null);
   for (const x of ['', 'abc', '123', 'https://exemplo.com', null]) assert.equal(lerCodigo(x, '2026-01-01'), null);
-});
-
-const LARGO = ['00110', '10001', '01001', '11000', '00101', '10100', '01100', '00011', '10010', '01010'];
-/** Desenha o código como a câmera vê: modulo em pontos, borrado, com sombra e ruído. */
-function desenhar(d, { modulo = 4.3, ruido = 6, sombra = 60, borrao = 1 } = {}) {
-  let f = [1, 1, 1, 1]; for (let i = 0; i < d.length; i += 2) for (let k = 0; k < 5; k++) f.push(LARGO[d[i]][k] === '1' ? 3 : 1, LARGO[d[i + 1]][k] === '1' ? 3 : 1); f = [...f, 3, 1, 1];
-  const ini = 90, n = Math.ceil(ini * 2 + f.reduce((a, b) => a + b, 0) * modulo), v = new Float64Array(n).fill(200); let x = ini;
-  f.forEach((l, i) => { for (let q = Math.round(x); q < Math.round(x + l * modulo); q++) if (i % 2 === 0) v[q] = 40; x += l * modulo; });
-  let s = 7; const acaso = () => { s = (s * 16807) % 2147483647; return s / 2147483647 - 0.5; };
-  return v.map((_, i) => { let t = 0, k = 0; for (let j = -borrao; j <= borrao; j++) if (v[i + j] != null) { t += v[i + j]; k++; } return Math.max(0, t / k - sombra * i / n + acaso() * ruido * 2); });
-}
-test('código de barras: lê a imagem com sombra, borrão, ruído e de cabeça para baixo', () => {
-  for (const op of [{}, { modulo: 3, borrao: 1 }, { modulo: 6, borrao: 2, ruido: 12 }]) { const l = desenhar(BARRAS, op); assert.equal(lerLinha(l), BARRAS); assert.equal(lerLinha([...l].reverse()), BARRAS); }
-  assert.equal(lerLinha(new Float64Array(800).map((_, i) => 100 + (i * 7919) % 90)), null);
-  const l = desenhar(BARRAS), h = 40, img = (emPe) => { const w = emPe ? h : l.length, a = emPe ? l.length : h, data = new Uint8ClampedArray(w * a * 4).fill(220); for (let y = 0; y < a; y++) for (let x = 0; x < w; x++) data.fill(l[emPe ? y : x], (y * w + x) * 4, (y * w + x) * 4 + 3); return { data, width: w, height: a }; };
-  for (const emPe of [false, true]) assert.equal(lerImagem(img(emPe), s => lerCodigo(s, '2026-01-01'))?.codigo, BOLETO);
 });
 
 test('PDF: estrutura correta, acentos e várias páginas', () => {

@@ -1481,7 +1481,7 @@ async function enviarDrive({ forcar = false, conferir = false } = {}) {
   if (r.dados) { // o celular ou outro aparelho tinha mudado algo: junta também o que a pessoa editou durante o envio
     trocarNoLugar(state.data, mesclar(enviados, state.data, r.dados)); state.data.sinc = r.dados.sinc;
     gd.pendente = true; commit({ checarIndices: true }); movel?.recebeu?.();
-    if (!conferir || forcar) toast('Alterações de outro aparelho recebidas');
+    if (r.mudou && (!conferir || forcar)) toast('Alterações de outro aparelho recebidas');
   } else if (r.rev) { state.data.sinc = r.rev; gravarVersao(); }
   gd.status = await window.api.drive.status();
   gd.enviando = gd.conferindo = false; gd.parte = null;
@@ -1648,9 +1648,26 @@ function cardCelular() {
   const s = gd.status, pronto = s?.conectado && !s.codigoAntigo && s.ultimoEnvio;
   return h('div', { class: 'card' }, h('h2', null, 'Celular'),
     h('p', { class: 'hint' }, 'Use os mesmos imóveis no celular: dê baixa nas parcelas e fotografe os documentos lá. As alterações passam pela sua pasta do Google Drive. Este computador recebe o que mudou no celular ao abrir, a cada alteração salva aqui e pelo botão "Sincronizar agora".'),
-    pronto ? h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: modalCelular }, 'Ligar um celular…'),
+    pronto ? h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: modalCelular }, 'Ligar um celular…'), h('button', { class: 'btn', onclick: modalAparelhos }, 'Aparelhos sincronizando…'),
       h('button', { class: 'btn', onclick: () => enviarDrive({ conferir: true, forcar: true }).then(r => r?.ok && !r.dados && toast('Tudo sincronizado')) }, 'Sincronizar agora'))
       : h('p', { class: 'small muted' }, !s?.conectado ? 'Antes, conecte uma pasta do Google Drive no quadro acima.' : s.codigoAntigo ? 'Antes, atualize o código do Google pelos passos do quadro acima.' : 'Antes, salve os dados no Drive no quadro acima.'));
+}
+/** Quem usa os mesmos dados, e quando cada um sincronizou pela última vez. */
+function modalAparelhos() {
+  const lista = h('div', { class: 'aparelhos' }), estado = h('p', { class: 'small muted', role: 'status' });
+  const pintar = () => {
+    const l = gd.status?.aparelhos || [];
+    lista.replaceChildren(...l.map(a => h('div', { class: 'aparelho' }, h('span', { class: 'aparelho-icone', html: a.tipo === 'celular' ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M8.5 20h7M12 16.500V20"/></svg>' }),
+      h('div', { class: 'aparelho-texto' }, h('b', null, a.nome), a.este ? h('span', { class: 'este' }, 'Este aparelho') : null, h('small', { class: 'muted' }, `${a.tipo === 'celular' ? 'Celular' : 'Computador'}${a.versao ? ` · versão ${a.versao}` : ''}`), h('small', { class: 'muted' }, `Sincronizou ${horaDe(a.este && gd.status.ultimoEnvio > a.visto ? gd.status.ultimoEnvio : a.visto)}`)),
+      a.este ? null : h('button', { class: 'btn sm', 'aria-label': `Tirar ${a.nome} da lista`, onclick: async () => { try { gd.status = await window.api.drive.tirar(a.id); pintar(); enviarDrive({ conferir: true }); } catch (e) { toast(msgErro(e)); } } }, 'Tirar'))));
+    if (!l.length) lista.replaceChildren(h('p', { class: 'muted' }, 'A lista aparece depois da próxima sincronização.'));
+  };
+  pintar();
+  abrirModal('Aparelhos sincronizando', h('div', null, lista, estado,
+    h('p', { class: 'small muted' }, 'Todos usam os mesmos imóveis e documentos, pela sua pasta do Google Drive. O horário é o da última vez que o aparelho avisou, no máximo uma vez por hora quando nada mudou. Um aparelho só aparece depois de abrir o app na versão 0.12.0 ou mais nova.'),
+    h('p', { class: 'small muted' }, h('b', null, 'Perdeu ou vendeu um celular? '), '"Tirar" só limpa a lista. Para cortar o acesso, no computador abra Configurações → Google Drive → Trocar pasta, use a mesma pasta e, no mesmo projeto do Apps Script, troque o código pelo novo e publique como nova versão. O código antigo para de funcionar; depois, ligue de novo os celulares que você usa.')), null, 'Fechar');
+  estado.textContent = 'Conferindo…';
+  enviarDrive({ conferir: true }).then(r => { estado.textContent = r && !r.ok ? 'Não foi possível conferir agora: ' + r.erro : ''; pintar(); });
 }
 async function modalCelular() {
   let q; try { q = await window.api.drive.celular(); } catch (e) { return toast(msgErro(e)); }
@@ -1901,7 +1918,7 @@ function render() {
 
 (async function init() {
   state.data = await window.api.carregar();
-  if (window.api.telas) movel = window.api.telas({ E, state, gd, sv, h, $main, $modal, brl, brl0, pct, num, eur, fmtData, hojeISO, ctx, analisePadrao, imovel, go, commit, salvar, render, toast, msgErro, abrirModal, confirmar, field, inSelect, inNum, campoDinheiro, segmented, barraEnvio, textoDrive, indicadorSalvo, enviarDrive, atualizarIndices, novoImovel, carregarExemplo, destruirGraficos, modalParcela, modalSerie, modalComentario, listaDeCopias, trocarNoLugar, horaDe, envioPendente, CATEGORIAS_ANEXO, X,
+  if (window.api.telas) movel = window.api.telas({ E, state, gd, sv, h, $main, $modal, brl, brl0, pct, num, eur, fmtData, hojeISO, ctx, analisePadrao, imovel, go, commit, salvar, render, toast, msgErro, abrirModal, confirmar, field, inSelect, inNum, campoDinheiro, segmented, barraEnvio, textoDrive, indicadorSalvo, enviarDrive, atualizarIndices, novoImovel, carregarExemplo, destruirGraficos, modalParcela, modalSerie, modalComentario, listaDeCopias, trocarNoLugar, horaDe, modalAparelhos, envioPendente, CATEGORIAS_ANEXO, X,
     vistas: { indices: viewIndices, remessas: viewRemessas, vendidos: viewVendidos, resumo: abaResumo, previsao: abaPrevisao, financiamento: abaFinanciamento, custos: abaCustos, analise: abaAnalise, contrato: abaContrato, obra: X.abaObra, aluguel: X.abaAluguel, imposto: X.viewImposto } });
   window.api.tema(state.data.settings.tema || 'sistema');
   render();
