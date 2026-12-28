@@ -69,12 +69,14 @@ export function criarTelas(T) {
   const novaVersao = () => { const r = state.atualizacao; return r?.ultima && E.versaoMaisNova(r.ultima, r.atual) ? r : null; };
   const pintarAndamento = () => { for (const el of document.querySelectorAll('.andamento')) el.textContent = andamento || ''; for (const b of document.querySelectorAll('.atualizar')) { b.disabled = !!andamento; b.textContent = andamento ? 'Atualizando…' : 'Atualizar'; } };
   api.aoAtualizar((p) => { if (!andamento) return; andamento = p.permissao ? 'Permita a instalação por este app e volte' : p.porcento < 100 ? `Baixando… ${p.porcento}%` : 'Abrindo a instalação…'; pintarAndamento(); });
-  async function buscarVersao(manual) {
-    if (!manual && (state.data.settings.atualizacoes?.avisar === false || Date.now() - ultimaBusca < 6 * 36e5)) return;
-    ultimaBusca = Date.now();
+  const MIN = 60000; // o GitHub aceita 60 consultas por hora
+  /** `espera`: não repete a consulta antes desse tempo. */
+  async function buscarVersao(manual, espera = 2 * MIN) {
+    if (!manual && (state.data.settings.atualizacoes?.avisar === false || Date.now() - ultimaBusca < espera)) return;
+    ultimaBusca = Date.now(); const antes = novaVersao()?.ultima;
     try { state.atualizacao = await api.verificarAtualizacao(); if (manual) toast(novaVersao() ? `Versão ${state.atualizacao.ultima} disponível` : 'Você já está na versão mais recente'); }
     catch (e) { ultimaBusca = 0; if (manual) toast('Não foi possível verificar. Confira a internet'); }
-    if (['painel', 'mais', 'config'].includes(state.view.tipo) && !document.activeElement?.matches('input, select, textarea') && !$modal.open) T.render();
+    if ((manual || novaVersao()?.ultima !== antes) && ['painel', 'mais', 'config'].includes(state.view.tipo) && !document.activeElement?.matches('input, select, textarea') && !$modal.open) T.render();
   }
   async function atualizarApp() {
     if (andamento) return;
@@ -365,7 +367,8 @@ export function criarTelas(T) {
   App.addListener('appStateChange', ({ isActive }) => {
     bloqueio.mudou(isActive);
     if (!isActive) { ultimaVez = Date.now(); camera?.fechar(); if (camera) { camera = null; ultima = ''; semAbrir = true; T.render(); semAbrir = false; } return; }
-    if (state.data && Date.now() - ultimaVez > 30000) { if (!document.activeElement?.matches('input, select, textarea') && !$modal.open) T.render(); T.enviarDrive({ conferir: true }); T.atualizarIndices(); buscarVersao(); }
+    if (state.data && Date.now() - ultimaVez > 30000) { if (!document.activeElement?.matches('input, select, textarea') && !$modal.open) T.render(); T.enviarDrive({ conferir: true }); T.atualizarIndices(); }
+    if (state.data) buscarVersao();
   });
   avisos.aoTocar(({ imovel: i, parcela }) => { const ir = () => { if (!state.data?.imoveis.length) return setTimeout(ir, 300); if (imovel(i)?.parcelas.some(x => x.id === parcela && !x.pago)) go('pagar', i, parcela); }; ir(); });
   api.info().then(i => { state.versao = i.versao; if (['mais', 'config'].includes(state.view.tipo)) T.render(); });
@@ -373,6 +376,7 @@ export function criarTelas(T) {
     if (state.data.imoveis.length && state.data.settings.movel?.avisar !== false && await avisos.permitido().catch(() => '') === 'prompt') await avisos.pedirPermissao().catch(() => {});
     reagendar();
     await buscarVersao();
+    setInterval(() => { if (document.visibilityState === 'visible') buscarVersao(false, 15 * MIN); }, 5 * MIN); // app aberto o dia todo
   }
   return { render, pronto, fotografar, pintarIndices: () => { if (state.view.tipo === 'mais') T.render(); }, recebeu: () => reagendar() };
 }
