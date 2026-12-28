@@ -965,6 +965,15 @@ function modalSerie(p) {
 }
 
 // ---------- previsão ----------
+let destacada = null; // continua destacada quando a tela é redesenhada
+/** Linha de tabela que fica marcada ao clicar, para acompanhar os valores. Uma por vez. */
+function linhaDestacavel(chave, ...celulas) {
+  const marcar = (tr, sim) => { tr.classList.toggle('destacada', sim); tr.setAttribute('aria-selected', sim); };
+  const alternar = () => { const sim = destacada !== chave; destacada = sim ? chave : null; for (const x of tr.parentNode.children) marcar(x, sim && x === tr); };
+  const tr = h('tr', { tabindex: 0, onclick: alternar, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); alternar(); } } }, celulas);
+  marcar(tr, destacada === chave);
+  return tr;
+}
 function abaPrevisao(p) {
   const c = ctx();
   const st = state.data.settings;
@@ -986,9 +995,10 @@ function abaPrevisao(p) {
           h('select', { onchange: (e) => { st.mesesPrevisao = Number(e.target.value); commit(); } }, [[12, '12 meses'], [24, '24 meses'], [36, '36 meses'], [60, '60 meses'], [999, 'Até o fim']].map(([v, l]) => h('option', { value: v, selected: v === N }, l))))),
       h('p', { class: 'small muted' }, 'Cenários: otimista = metade da inflação projetada; pessimista = 1,5× a projetada. O cenário vale para todo o app.'),
       graficoBarras(fluxo.map(l => l.mes), fluxo)),
-    h('div', { class: 'table-wrap tall' }, h('table', null,
+    h('p', { class: 'small muted' }, `${window.api.telas ? 'Toque' : 'Clique'} em um mês para destacar a linha. Faça de novo para tirar o destaque.`),
+    h('div', { class: 'table-wrap tall' }, h('table', { class: 'tabela-previsao' },
       h('thead', null, h('tr', null, h('th', null, 'Mês'), tipos.map(t => h('th', { class: 'num' }, E.TIPOS_PARCELA[t])), h('th', { class: 'num' }, 'Total do mês'), h('th', { class: 'num' }, 'Acumulado'), h('th', null, 'Índice'))),
-      h('tbody', null, (() => { let acc = 0; return fluxo.filter(l => l.previsto || l.pago).map(l => { acc += l.previsto; return h('tr', null,
+      h('tbody', null, (() => { let acc = 0; return fluxo.filter(l => l.previsto || l.pago).map(l => { acc += l.previsto; return linhaDestacavel(`${p.id} ${l.mes}`,
         h('td', null, E.fmtMes(l.mes)), tipos.map(t => h('td', { class: 'num' }, l.porTipo[t] ? brl(l.porTipo[t]) : '')),
         h('td', { class: 'num' }, h('b', null, brl(l.previsto + l.pago))), h('td', { class: 'num muted' }, brl(acc)),
         h('td', null, l.estimado ? badge('estimada') : badge('prevista'))); }); })()),

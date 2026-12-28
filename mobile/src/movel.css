@@ -49,7 +49,7 @@ button.cartao { cursor: pointer; } button.cartao:active, .movel .prop-card:activ
 .linha.parcela { min-height: 52px; padding: 11px 14px 11px 12px; } .linha.parcela b { font-variant-numeric: tabular-nums; } .linha.parcela .etiqueta { font-size: 14.5px; padding: 5px 9px; } .linha.parcela.atraso { border: 1px solid rgba(240, 72, 92, .7); background: linear-gradient(180deg, #3a2331, #2b1f2c); }
 .mes { margin: 6px 0 -4px !important; font-size: 15px; font-weight: 400; color: var(--text-2); } .vazio { padding: 28px 12px; text-align: center; color: var(--text-2); }
 summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; } summary::-webkit-details-marker { display: none; } summary::after { content: ""; width: 9px; height: 9px; margin: -4px 5px 0 0; border: solid var(--text-2); border-width: 0 1.7px 1.7px 0; transform: rotate(45deg); } details[open] > summary::after { transform: rotate(225deg); margin-top: 4px; }
-.mais-numeros summary { color: var(--text); font-weight: 500; min-height: 24px; } .mais-numeros .kv { margin-top: 14px; font-size: 15px; gap: 11px 14px; }
+.mais-numeros .kv { margin-top: 14px; font-size: 15px; gap: 11px 14px; }
 .texto { display: flex; flex-direction: column; gap: 12px; } details.texto:not([open]) { gap: 0; } details.texto > * + * { margin-top: 12px; } .texto h2 { margin: 0; font-size: 17px; font-weight: 600; } .texto p { margin: 0; line-height: 1.5; color: var(--text-2); font-size: 15px; } .texto p b { color: var(--text); }
 .dois { display: flex; gap: 10px; } .dois > * { flex: 1; }
 

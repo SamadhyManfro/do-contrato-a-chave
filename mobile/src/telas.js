@@ -110,7 +110,7 @@ export function criarTelas(T) {
         valor('Próximo mês', brl(prox[0].previsto + prox[0].pago)),
         valor('Saldo devedor hoje', brl0(soma(a => a.saldoHoje))),
         analises.map(([p, a]) => cartaoImovel(p, a)),
-        h('details', { class: 'cartao mais-numeros' }, h('summary', null, 'Mais números'), h('div', { class: 'kv' },
+        h('div', { class: 'cartao mais-numeros' }, h('b', null, 'Mais números'), h('div', { class: 'kv' },
           h('span', null, 'Este mês'), h('span', null, brl(esteMes.pago + esteMes.previsto)), h('span', null, 'A pagar neste mês'), h('span', null, brl(esteMes.previsto)),
           h('span', null, 'Próximos 12 meses'), h('span', null, brl0(prox.reduce((s, l) => s + l.previsto, 0))),
           h('span', null, 'Total investido'), h('span', null, brl0(state.data.imoveis.reduce((s, p) => s + analisePadrao(p, c).investido, 0))), h('span', null, 'Patrimônio líquido estimado'), h('span', null, brl0(soma(a => a.valorMercado - a.saldoHoje))))),
@@ -280,7 +280,7 @@ export function criarTelas(T) {
       cartaoVersao(false),
       s?.conectado ? linha('Sincronização', () => go('config'), { sub: 'Google Drive e computador', etiqueta: s.ultimoErro ? etiqueta('Com erro', 'vermelha') : T.envioPendente() ? etiqueta('Salvando', 'petroleo') : etiqueta('Em dia') }) : linha('Ligar ao computador', () => go('ligar'), { sub: 'Os mesmos imóveis nos dois' }),
       linha('Imposto de Renda', () => go('imposto'), { sub: 'Resumo do ano em PDF' }), linha('Remessas', () => go('remessas'), { sub: 'Euros, quem enviou e cotação' }), linha('Índices', () => go('indices'), { etiqueta: state.idx.carregando ? etiqueta('Atualizando', 'petroleo') : erros ? etiqueta(`${erros} com erro`, 'amarela') : etiqueta('Em dia') }),
-      linha('Imóveis vendidos', () => go('vendidos')), linha('Configurações', () => go('config'), { sub: 'Avisos, bloqueio e seus dados' }),
+      linha('Configurações', () => go('config'), { sub: 'Avisos, bloqueio e seus dados' }),
       linha('Levar vencimentos para a agenda', () => api.exportarAgenda(E.gerarICS(state.data, ctx())).catch(e => toast(msgErro(e))), { sub: 'Google Agenda ou Calendário' }), linha('Enviar comentário', T.modalComentario),
       h('p', { class: 'fraco pequeno centro' }, `Do Contrato à Chave ${state.versao || ''}`))];
   }
