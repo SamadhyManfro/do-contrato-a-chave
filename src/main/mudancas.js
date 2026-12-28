@@ -95,10 +95,11 @@ function descreverMudancas(antes, depois) {
   }
   for (const p of saiu) out.push([nome(p), 'Imóvel excluído do app']);
   for (const [a, b] of ficou) out.push(...mudancasImovel(a, b).map(t => [nome(b), t]));
-  const re = comparar(antes.remessas, depois.remessas), de = (r) => { const p = (depois.imoveis || []).find(x => x.id === r.imovelId); return p ? nome(p) : 'Geral'; };
-  const remessa = (r) => `${eur(r.eur)} enviados, ${brl(r.brl)} recebidos em ${dia(r.data)}`;
+  const re = comparar(antes.remessas, depois.remessas), acha = (id) => (depois.imoveis || []).find(x => x.id === id), de = (r) => { const p = acha(r.imovelId); return p ? nome(p) : 'Geral'; };
+  const destino = (r) => r.imovelId ? nome(acha(r.imovelId) || {}) : (r.partes || []).map(x => `${nome(acha(x.id) || {})} ${eur(x.eur)}`).join(', ');
+  const remessa = (r) => `${eur(r.eur)} enviados, ${brl(r.brl)} recebidos em ${dia(r.data)}${r.remetente ? `, por ${r.remetente}` : ''}${!r.imovelId && r.partes?.length ? ` (${destino(r)})` : ''}`;
   out.push(...re.novos.map(r => [de(r), `Remessa: ${remessa(r)}`]), ...re.saiu.map(r => [de(r), `Remessa excluída: ${remessa(r)}`]));
-  for (const [x, y] of re.ficou) { const c = campos(x, y, [['data', 'data', dia], ['eur', 'euros', eur], ['brl', 'reais', brl]]); if (c.length) out.push([de(y), `Remessa alterada: ${c.join('; ')}`]); }
+  for (const [x, y] of re.ficou) { const c = campos({ ...x, destino: destino(x) }, { ...y, destino: destino(y) }, [['data', 'data', dia], ['eur', 'euros', eur], ['brl', 'reais', brl], ['remetente', 'quem enviou', texto], ['destino', 'imóvel', texto]]); if (c.length) out.push([de(y), `Remessa alterada: ${c.join('; ')}`]); }
   return out;
 }
 

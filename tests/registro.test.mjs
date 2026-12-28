@@ -22,6 +22,7 @@ test('histórico: frases simples para cada tipo de alteração', () => {
   assert.deepEqual(muda(p => { p.custos.push({ id: 'c', categoria: 'ITBI', descricao: '', valor: 7600, data: '2026-12-23' }); p.anexos.push({ id: 'x', nome: 'boleto.pdf' }); }), ['Apto 802 | Custo novo: ITBI, R$ 7.600,00 em 23/12/2026', 'Apto 802 | Documento anexado: boleto.pdf']);
   assert.deepEqual(muda(p => { p.venda = { data: '2026-12-20', valor: 770000 }; }), ['Apto 802 | Imóvel vendido em 20/12/2026 por R$ 770.000,00']);
   assert.deepEqual(muda((p, b) => { b.remessas.push({ id: 'r', data: '2026-12-01', eur: 1000, brl: 6200, imovelId: 'a' }); }), ['Apto 802 | Remessa: € 1.000,00 enviados, R$ 6.200,00 recebidos em 01/12/2026']);
+  assert.deepEqual(muda((p, b) => { b.remessas.push({ id: 'r', data: '2026-12-01', eur: 1000, brl: 6200, imovelId: null, partes: [{ id: 'a', eur: 400 }], remetente: 'Ana' }); }), ['Geral | Remessa: € 1.000,00 enviados, R$ 6.200,00 recebidos em 01/12/2026, por Ana (Apto 802 € 400,00)']);
   assert.deepEqual(muda((p, b) => { b.imoveis.pop(); }), ['Apto 802 | Imóvel excluído do app']);
 });
 

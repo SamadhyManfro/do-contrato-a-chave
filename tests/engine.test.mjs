@@ -287,3 +287,14 @@ test('valor formatado enquanto se digita', () => {
     assert.equal(digitar(teclas, ini), sai, `${ini || ''} ${teclas}`);
   assert.equal(E.lerDinheiro('6.150.5'), 6150.5);
 });
+
+test('remessas: divisão entre imóveis e total por pessoa', () => {
+  const imoveis = [{ id: 'x' }, { id: 'y' }], r = { data: '2026-01-02', eur: 1000, brl: 6000, partes: [{ id: 'x', eur: 600 }, { id: 'y', eur: 300 }] };
+  assert.deepEqual(E.partesRemessa(r).map(x => [x.imovelId, x.eur, Math.round(x.brl)]), [['x', 600, 3600], ['y', 300, 1800], [null, 100, 600]]);
+  assert.deepEqual(E.partesRemessa({ ...r, imovelId: 'y' }), [{ imovelId: 'y', eur: 1000, brl: 6000 }]); // escolher um imóvel vale mais que a divisão
+  near(E.partesRemessa({ ...r, partes: [{ id: 'x', eur: 900 }, { id: 'y', eur: 900 }] }).reduce((s, x) => s + x.brl, 0), 6000); // nunca passa do total
+  const l = E.remessasPorPessoa({ imoveis, remessas: [{ ...r, remetente: 'José' }, { data: '2026-02-01', eur: 500, brl: 3000, imovelId: 'y', remetente: ' jose ' }, { data: '2026-02-01', eur: 9000, brl: 1, imovelId: 'apagado' }] });
+  assert.deepEqual(l.map(p => [p.nome, p.quantidade, p.eur, p.brl]), [['jose', 2, 1500, 9000], ['', 1, 9000, 1]]); // sem nome, sempre por último
+  assert.deepEqual(l[0].destinos.map(d => [d.imovelId, d.eur]), [['y', 800], ['x', 600], [null, 100]]); assert.equal(l[1].destinos[0].imovelId, null);
+  assert.deepEqual(E.remessasPorPessoa({}), []);
+});

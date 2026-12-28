@@ -443,7 +443,7 @@ export function analisar(p, ctx, opts = {}) {
     tir, cdiBruto, cdiLiquido,
     euro: moedas.EUR?.valor ?? null, bitcoin: moedas.BTC?.valor ?? null,
     vsCdi: retorno - cdiLiquido,
-    emEuro: resultadoEuro(saidas, recebidoLiquido, fim, ctx.get('EUR'), (opts.remessas || []).filter(r => r.imovelId === p.id), entradas),
+    emEuro: resultadoEuro(saidas, recebidoLiquido, fim, ctx.get('EUR'), (opts.remessas || []).flatMap(r => partesRemessa(r).filter(x => x.imovelId === p.id).map(x => ({ data: r.data, eur: x.eur, brl: x.brl }))), entradas),
     pctPago: (totalPagoParcelas + totalPrevistoRestante) ? totalPagoParcelas / (totalPagoParcelas + totalPrevistoRestante) : 0,
     parcelasPagas: pagas.length, parcelasTotal: parcelas.length,
     serie,
@@ -788,6 +788,33 @@ export function formatarDigitando(txt, cursor = txt.length, ponto = false) {
 }
 
 // ---------- remessas em euro ----------
+/**
+ * Para onde foi cada pedaço da remessa. Com um imóvel só, "imovelId"; dividida, "partes: [{ id do imóvel, eur }]",
+ * e os reais acompanham a proporção dos euros. O que não foi distribuído fica com imovelId null.
+ */
+export function partesRemessa(r) {
+  const eur = Number(r.eur || 0), brl = Number(r.brl || 0);
+  if (r.imovelId || !r.partes?.length || !(eur > 0)) return [{ imovelId: r.imovelId || null, eur, brl }];
+  const partes = r.partes.map(x => ({ imovelId: x.id, eur: Number(x.eur || 0) })).filter(x => x.eur > 0), soma = partes.reduce((s, x) => s + x.eur, 0);
+  const ajuste = soma > eur ? eur / soma : 1, sobra = eur - soma; // dois aparelhos podem ter dividido a mesma remessa ao mesmo tempo
+  return [...partes.map(x => ({ ...x, eur: x.eur * ajuste })), ...(sobra > 0.005 ? [{ imovelId: null, eur: sobra }] : [])].map(x => ({ ...x, brl: brl * x.eur / eur }));
+}
+/** Total de cada pessoa que enviou, e quanto foi para cada imóvel. "Ana" e "ana " são a mesma pessoa. */
+export function remessasPorPessoa(data) {
+  const existe = new Set((data.imoveis || []).map(p => p.id)), pessoas = new Map();
+  for (const r of [...(data.remessas || [])].sort((a, b) => String(b.data).localeCompare(String(a.data)))) {
+    const nome = String(r.remetente || '').trim().replace(/\s+/g, ' '), chave = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (!pessoas.has(chave)) pessoas.set(chave, { nome, quantidade: 0, eur: 0, brl: 0, destinos: new Map() });
+    const p = pessoas.get(chave);
+    p.quantidade++; p.eur += Number(r.eur || 0); p.brl += Number(r.brl || 0);
+    for (const x of partesRemessa(r)) {
+      const id = existe.has(x.imovelId) ? x.imovelId : null, d = p.destinos.get(id) || { imovelId: id, eur: 0, brl: 0 };
+      d.eur += x.eur; d.brl += x.brl; p.destinos.set(id, d);
+    }
+  }
+  const maior = (a, b) => b.eur - a.eur;
+  return [...pessoas.values()].map(p => ({ ...p, destinos: [...p.destinos.values()].sort((a, b) => !a.imovelId - !b.imovelId || maior(a, b)) })).sort((a, b) => !a.nome - !b.nome || maior(a, b));
+}
 /**
  * Dinheiro enviado do exterior: cotação de cada remessa (reais recebidos ÷ euros enviados, já com as taxas)
  * e a diferença para a cotação média do mês (Banco Central). `ultima` é a cotação mais recente.

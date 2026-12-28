@@ -279,7 +279,7 @@ export function criarTelas(T) {
     return [topo('Mais', null, null), corpo(
       cartaoVersao(false),
       s?.conectado ? linha('Sincronização', () => go('config'), { sub: 'Google Drive e computador', etiqueta: s.ultimoErro ? etiqueta('Com erro', 'vermelha') : T.envioPendente() ? etiqueta('Salvando', 'petroleo') : etiqueta('Em dia') }) : linha('Ligar ao computador', () => go('ligar'), { sub: 'Os mesmos imóveis nos dois' }),
-      linha('Imposto de Renda', () => go('imposto'), { sub: 'Resumo do ano em PDF' }), linha('Remessas', () => go('remessas'), { sub: 'Euros enviados e cotação' }), linha('Índices', () => go('indices'), { etiqueta: state.idx.carregando ? etiqueta('Atualizando', 'petroleo') : erros ? etiqueta(`${erros} com erro`, 'amarela') : etiqueta('Em dia') }),
+      linha('Imposto de Renda', () => go('imposto'), { sub: 'Resumo do ano em PDF' }), linha('Remessas', () => go('remessas'), { sub: 'Euros, quem enviou e cotação' }), linha('Índices', () => go('indices'), { etiqueta: state.idx.carregando ? etiqueta('Atualizando', 'petroleo') : erros ? etiqueta(`${erros} com erro`, 'amarela') : etiqueta('Em dia') }),
       linha('Imóveis vendidos', () => go('vendidos')), linha('Configurações', () => go('config'), { sub: 'Avisos, bloqueio e seus dados' }),
       linha('Levar vencimentos para a agenda', () => api.exportarAgenda(E.gerarICS(state.data, ctx())).catch(e => toast(msgErro(e))), { sub: 'Google Agenda ou Calendário' }), linha('Enviar comentário', T.modalComentario),
       h('p', { class: 'fraco pequeno centro' }, `Do Contrato à Chave ${state.versao || ''}`))];

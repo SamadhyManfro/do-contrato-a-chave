@@ -1158,7 +1158,7 @@ function abaCustos(p) {
 function cardEuro(p, a, futura) {
   const todas = state.data.remessas || [];
   if (!todas.length || !a.investido) return null;
-  const e = a.emEuro, soltas = todas.filter(r => !r.imovelId).length, minhas = todas.filter(r => r.imovelId === p.id).length;
+  const e = a.emEuro, tem = (id) => todas.filter(r => E.partesRemessa(r).some(x => x.imovelId === id)).length, soltas = tem(null), minhas = tem(p.id);
   const cor = (n) => n >= 0 ? 'pos' : 'neg';
   const linha = (rotulo, valor, classe = '') => [h('span', { class: classe.includes('total') ? 'total' : '' }, rotulo), h('span', { class: classe }, valor)];
   return h('div', { class: 'card resultado-euro' },
@@ -1177,7 +1177,7 @@ function cardEuro(p, a, futura) {
       h('p', { class: 'small muted', style: { marginTop: '12px' } },
         `${pct(e.pctCoberto, 0)} do investido (${brl0(e.coberto)}) usa a cotação das suas remessas${minhas ? '' : ', porque nenhuma está ligada a este imóvel'}. O restante usa a cotação média do mês de cada pagamento (Banco Central). `
         + (futura ? 'Como a venda é futura, o valor recebido usa a última cotação: ela pode mudar até lá.' : 'O valor recebido usa a cotação do mês da venda; no mês atual, a última disponível.'))],
-    soltas ? h('div', { class: 'note', style: { marginTop: '12px' } }, `${soltas} remessa(s) sem imóvel escolhido não entram nesta conta. `,
+    soltas ? h('div', { class: 'note', style: { marginTop: '12px' } }, `${soltas} remessa(s) sem imóvel escolhido, no todo ou em parte: esse valor não entra nesta conta. `,
       h('button', { class: 'btn sm', onclick: () => go('remessas') }, 'Escolher o imóvel')) : null);
 }
 
@@ -1687,20 +1687,43 @@ async function modalCelular() {
 }
 
 // ================= REMESSAS EM EURO =================
+const DIVIDIR = '*dividir', OUTRA = '*outra'; // opções das listas que não são um imóvel nem um nome
 /** Campos de uma remessa, com a cotação calculada enquanto se digita. */
 function camposRemessa(r = {}) {
   const data = h('input', { type: 'date', value: r.data || hojeISO() });
   const euros = campoDinheiro(r.eur ?? null), reais = campoDinheiro(r.brl ?? null);
-  const im = h('select', null, h('option', { value: '' }, 'Nenhum / vários'), state.data.imoveis.map(p => h('option', { value: p.id, selected: p.id === r.imovelId }, p.nome || 'Sem nome')));
+  const imoveis = state.data.imoveis, divide = !r.imovelId && !!r.partes?.length;
+  const im = h('select', { onchange: () => { mostrar(); calc(); } }, h('option', { value: '' }, 'Nenhum'), imoveis.map(p => h('option', { value: p.id, selected: p.id === r.imovelId }, p.nome || 'Sem nome')),
+    imoveis.length > 1 || divide ? h('option', { value: DIVIDIR, selected: divide }, 'Dividir entre vários…') : null);
+  const partes = imoveis.map(p => { const valor = campoDinheiro(r.partes?.find(x => x.id === p.id)?.eur ?? null); valor.addEventListener('input', () => calc()); return { id: p.id, nome: p.nome || 'Sem nome', valor }; });
+  const resto = h('p', { class: 'small muted', role: 'status' });
+  const divisao = h('div', { class: 'field wide divisao-remessa' }, h('label', null, 'Quantos euros foram para cada imóvel'), partes.map(x => h('label', { class: 'parte' }, h('span', null, x.nome), x.valor)), resto);
+  // quem enviou: escolhe um nome já usado ou digita outro
+  const simples = (t) => (t || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const nomes = E.remessasPorPessoa(state.data).map(p => p.nome).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const outro = h('input', { type: 'text', maxlength: 60, placeholder: 'Nome da pessoa', 'aria-label': 'Nome da pessoa' });
+  const quem = nomes.length ? h('select', { 'aria-label': 'Quem enviou', onchange: () => { mostrar(); if (quem.value === OUTRA) outro.focus(); } }, h('option', { value: '' }, 'Não informado'),
+    nomes.map(n => h('option', { value: n, selected: simples(n) === simples(r.remetente) }, n)), h('option', { value: OUTRA }, 'Outra pessoa…')) : null;
+  const mostrar = () => { divisao.hidden = im.value !== DIVIDIR; outro.hidden = !!quem && quem.value !== OUTRA; };
+  const somaPartes = () => partes.reduce((s, x) => s + (E.lerDinheiro(x.valor.value) || 0), 0);
   const obs = h('input', { type: 'text', value: r.obs || '', placeholder: 'ex.: Wise, banco' });
   const cot = h('output', { class: 'cotacao-remessa' }, '—');
-  const calc = () => { const a = E.lerDinheiro(euros.value), b = E.lerDinheiro(reais.value); cot.textContent = a > 0 && b > 0 ? cotacao(b / a) : '—'; };
-  euros.addEventListener('input', calc); reais.addEventListener('input', calc); calc();
+  const calc = () => { const a = E.lerDinheiro(euros.value), b = E.lerDinheiro(reais.value); cot.textContent = a > 0 && b > 0 ? cotacao(b / a) : '—';
+    const falta = (a || 0) - somaPartes(); resto.classList.toggle('neg', falta < -0.005);
+    resto.textContent = falta < -0.005 ? `Passou ${eur(-falta)} do total enviado.` : falta > 0.005 ? `Falta distribuir ${eur(falta)}. O que sobrar fica sem empreendimento.` : a > 0 ? 'Tudo distribuído.' : 'Preencha os euros enviados.';
+  };
+  euros.addEventListener('input', calc); reais.addEventListener('input', calc); mostrar(); calc();
   return {
-    campos: [field('Data', data), field('Euros enviados (€)', euros), field('Reais recebidos (R$)', reais), field('Cotação (R$ por €)', cot), field('Imóvel', im), field('Observação', obs)],
+    campos: [field('Data', data), field('Quem enviou', quem ? h('div', { class: 'quem-enviou' }, quem, outro) : outro), field('Euros enviados (€)', euros), field('Reais recebidos (R$)', reais), field('Cotação (R$ por €)', cot), field('Imóvel', im), divisao, field('Observação', obs)],
     ler() {
-      const v = { data: data.value, eur: E.lerDinheiro(euros.value), brl: E.lerDinheiro(reais.value), imovelId: im.value || null, obs: obs.value.trim() };
+      const v = { data: data.value, eur: E.lerDinheiro(euros.value), brl: E.lerDinheiro(reais.value), imovelId: im.value === DIVIDIR ? null : im.value || null, partes: null, remetente: (quem && quem.value !== OUTRA ? quem.value : outro.value).trim().replace(/\s+/g, ' '), obs: obs.value.trim() };
       if (!v.data || !(v.eur > 0) || !(v.brl > 0)) { toast('Informe a data, os euros enviados e os reais recebidos'); return null; }
+      if (im.value === DIVIDIR) {
+        const l = partes.map(x => ({ id: x.id, eur: E.lerDinheiro(x.valor.value) || 0 })).filter(x => x.eur > 0);
+        if (!l.length) { toast('Informe quantos euros foram para cada imóvel'); return null; }
+        if (somaPartes() > v.eur + 0.005) { toast('A divisão passou do total de euros enviados'); return null; }
+        if (l.length === 1 && Math.abs(l[0].eur - v.eur) < 0.005) v.imovelId = l[0].id; else v.partes = l;
+      }
       return v;
     },
   };
@@ -1717,6 +1740,8 @@ function viewRemessas() {
   d.remessas ||= [];
   const s = E.resumoRemessas(d), nova = camposRemessa();
   const nome = (id) => d.imoveis.find(p => p.id === id)?.nome || '';
+  const destino = (r) => { const l = E.partesRemessa(r); return l.length === 1 ? nome(l[0].imovelId) : l.map(x => h('div', null, `${nome(x.imovelId) || 'Sem empreendimento'}: ${eur(x.eur)}`)); };
+  const pessoas = E.remessasPorPessoa(d);
   return [
     pageHead('Remessas', 'Quanto você enviou em euros, quanto recebeu em reais e a que cotação'),
     h('div', { class: 'page-body' }, h('div', { class: 'tiles' },
@@ -1728,17 +1753,20 @@ function viewRemessas() {
       h('h2', null, 'Adicionar remessa'), h('p', { class: 'hint' }, 'Use o total de euros que saiu da sua conta (com a taxa) e os reais que caíram na conta do Brasil: assim a cotação já mostra o custo real do envio.'),
       h('div', { class: 'inline', style: { alignItems: 'flex-end' } }, nova.campos,
         h('button', { class: 'btn primary', onclick: () => { const v = nova.ler(); if (!v) return; d.remessas.push({ id: E.novoId(), ...v }); commit(); toast('Remessa adicionada'); } }, 'Adicionar'))),
+    pessoas.some(p => p.nome) ? h('section', { class: 'quem' }, h('h2', null, 'Quem enviou'), h('div', { class: 'pessoas' }, pessoas.map(p => h('div', { class: 'card pessoa' },
+      h('div', { class: 'pessoa-topo' }, h('div', null, h('h3', null, p.nome || 'Não informado'), h('small', { class: 'muted' }, p.quantidade === 1 ? '1 remessa' : `${p.quantidade} remessas`)), h('div', { class: 'valores' }, h('b', { class: 'total' }, eur(p.eur)), h('small', { class: 'muted' }, brl(p.brl)))),
+      p.destinos.map(x => h('div', { class: 'destino' }, h('span', null, nome(x.imovelId) || 'Sem empreendimento'), h('div', { class: 'valores' }, h('b', null, eur(x.eur)), h('small', { class: 'muted' }, brl(x.brl))))))))) : null,
     h('div', { class: 'table-wrap' }, h('table', { class: 'tabela-remessas' },
-      h('thead', null, h('tr', null, h('th', null, 'Data'), h('th', { class: 'num' }, 'Enviado'), h('th', { class: 'num' }, 'Recebido'), h('th', { class: 'num' }, 'Sua cotação'),
+      h('thead', null, h('tr', null, h('th', null, 'Data'), h('th', null, 'Quem enviou'), h('th', { class: 'num' }, 'Enviado'), h('th', { class: 'num' }, 'Recebido'), h('th', { class: 'num' }, 'Sua cotação'),
         h('th', { class: 'num', title: 'Banco Central, média do mês (no mês atual, a última cotação)' }, 'Cotação do mês'), h('th', { class: 'num', title: 'Negativo = você recebeu menos reais por euro do que a cotação do mês' }, 'Diferença'), h('th', null, 'Imóvel'), h('th', null, 'Observação'), h('th'))),
-      h('tbody', null, s.lista.length ? s.lista.map(r => h('tr', null, h('td', null, fmtData(r.data)), h('td', { class: 'num' }, eur(r.eur)), h('td', { class: 'num' }, brl(r.brl)), h('td', { class: 'num' }, h('b', null, cotacao(r.cotacao))),
+      h('tbody', null, s.lista.length ? s.lista.map(r => h('tr', null, h('td', null, fmtData(r.data)), h('td', null, r.remetente || ''), h('td', { class: 'num' }, eur(r.eur)), h('td', { class: 'num' }, brl(r.brl)), h('td', { class: 'num' }, h('b', null, cotacao(r.cotacao))),
         h('td', { class: 'num' }, cotacao(r.doMes)), h('td', { class: 'num ' + (r.diferenca == null ? '' : r.diferenca >= 0 ? 'pos' : 'neg') }, pct(r.diferenca)),
-        h('td', null, nome(r.imovelId)), h('td', { class: 'muted' }, r.obs || ''),
+        h('td', null, destino(r)), h('td', { class: 'muted' }, r.obs || ''),
         h('td', { class: 'num' }, h('button', { class: 'btn sm ghost', title: 'Editar', onclick: () => modalRemessa(r) }, '✎'),
           h('button', { class: 'btn sm ghost danger', title: 'Excluir', onclick: () => confirmar('Excluir esta remessa?', () => { d.remessas = d.remessas.filter(x => x.id !== r.id); commit(); }) }, '✕')))) :
-        h('tr', null, h('td', { colspan: 9, class: 'muted' }, 'Nenhuma remessa cadastrada.'))),
-      s.lista.length ? h('tfoot', null, h('tr', { class: 'row-sum' }, h('td', null, 'Total'), h('td', { class: 'num' }, eur(s.eur)), h('td', { class: 'num' }, brl(s.brl)), h('td', { class: 'num' }, cotacao(s.cotacao)), h('td', { colspan: 5 }))) : null)),
-    h('p', { class: 'small muted' }, 'Escolha o imóvel em cada remessa para ela entrar no "Resultado em euros", na aba Análise e venda. As parcelas pagas e o lucro em reais não mudam.')),
+        h('tr', null, h('td', { colspan: 10, class: 'muted' }, 'Nenhuma remessa cadastrada.'))),
+      s.lista.length ? h('tfoot', null, h('tr', { class: 'row-sum' }, h('td', { colspan: 2 }, 'Total'), h('td', { class: 'num' }, eur(s.eur)), h('td', { class: 'num' }, brl(s.brl)), h('td', { class: 'num' }, cotacao(s.cotacao)), h('td', { colspan: 5 }))) : null)),
+    h('p', { class: 'small muted' }, 'Escolha o imóvel em cada remessa, ou divida entre vários, para ela entrar no "Resultado em euros", na aba Análise e venda. As parcelas pagas e o lucro em reais não mudam.')),
   ];
 }
 

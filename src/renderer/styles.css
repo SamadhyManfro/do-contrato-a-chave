@@ -344,3 +344,19 @@ body.inicio #sidebar { display: none; }
 .aparelho-texto { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .aparelho-texto small { display: block; }
 .aparelho .este { margin-left: 8px; padding: 1px 8px; border: 1px solid currentColor; border-radius: 99px; font-size: 11px; white-space: nowrap; color: var(--accent); }
+.quem h2 { margin: 18px 0 10px; }
+.pessoas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px; margin-bottom: 16px; }
+.pessoa { margin: 0; }
+.pessoa h3 { margin: 0; overflow-wrap: anywhere; }
+.pessoa small { display: block; }
+.pessoa-topo, .destino { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+.pessoa-topo { padding-bottom: 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.destino { padding: 7px 0; }
+.destino > span { min-width: 0; overflow-wrap: anywhere; }
+.valores { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.valores .total { font-size: 20px; }
+.quem-enviou { display: grid; gap: 6px; }
+.inline .divisao-remessa { flex: 1 1 100%; max-width: 560px; }
+.divisao-remessa[hidden], .quem-enviou > [hidden] { display: none; }
+.divisao-remessa .parte { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0; color: inherit; }
+.divisao-remessa .parte input { width: 150px; flex: none; }

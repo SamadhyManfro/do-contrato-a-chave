@@ -370,7 +370,7 @@ function rodarSmoke(win) {
       const set = (rotulo, v) => js(`(() => { const c = [...document.querySelectorAll('.field')].find(x => x.querySelector('label')?.textContent === ${JSON.stringify(rotulo)}).querySelector('input,select'); c.value = ${JSON.stringify(v)}; c.dispatchEvent(new Event('change')); })()`);
       await clicar('Calendário'); await shot('10-calendario');
       await clicar('Remessas'); await wait(200);
-      await js(`(() => { const i = document.querySelectorAll('.card .inline input'); i[0].value = '2026-01-15'; i[1].value = '1.000'; i[2].value = '6150,5'; const s = document.querySelector('.card .inline select'); s.value = s.options[1].value; for (const x of [i[1], i[2]]) { x.dispatchEvent(new Event('input')); x.dispatchEvent(new Event('change')); } })()`);
+      await js(`(() => { const c = (r, q) => [...document.querySelectorAll('.card .inline .field')].find(x => x.querySelector('label').textContent.startsWith(r)).querySelector(q), i = ['Data', 'Euros', 'Reais'].map(r => c(r, 'input')); i[0].value = '2026-01-15'; i[1].value = '1.000'; i[2].value = '6150,5'; c('Quem', 'input').value = 'Ana (exemplo)'; const s = c('Imóvel', 'select'); s.value = s.options[1].value; for (const x of [i[1], i[2]]) { x.dispatchEvent(new Event('input')); x.dispatchEvent(new Event('change')); } })()`);
       const cot = await js(`document.querySelector('.cotacao-remessa').textContent`);
       await clicar('Adicionar', '.card button'); await wait(400); await shot('10b-remessas');
       log.push('REMESSA: ao digitar=' + cot + ' | ' + await js(`[...document.querySelectorAll('.tabela-remessas tbody tr td')].slice(0, 6).map(x => x.textContent).join(' ')`));
