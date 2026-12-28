@@ -8,6 +8,10 @@ import { lerCodigo } from '../../src/renderer/pagamento.js';
 const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const I = {
   casa: svg('<path d="M4 10.500 12 4l8 6.500V20h-5.500v-6h-5v6H4z"/>'), predio: svg('<path d="M6 21V3.500h12V21M4 21h16M10.500 21v-3.500h3V21"/><path d="M9.500 7h.01M12 7h.01M14.500 7h.01M9.500 10.500h.01M12 10.500h.01M14.500 10.500h.01M9.500 14h.01M12 14h.01M14.500 14h.01" stroke-width="2"/>'),
+  // cheios, para a aba aberta
+  casaCheia: svg('<path fill="currentColor" stroke="none" d="M10.700 2.900a2 2 0 0 1 2.600 0l7.500 6.400c.450.400.700.950.700 1.550V19a2.500 2.500 0 0 1-2.500 2.500h-3.600v-5.200a1.800 1.800 0 0 0-1.800-1.800h-3.200a1.800 1.800 0 0 0-1.800 1.800v5.200H5A2.500 2.500 0 0 1 2.500 19v-8.150c0-.600.250-1.150.700-1.550z"/>'),
+  predioCheio: svg('<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M7 2.500h10a2 2 0 0 1 2 2v17h-5v-3.200h-4v3.200H5v-17a2 2 0 0 1 2-2zM8 6v2h2V6zm3 0v2h2V6zm3 0v2h2V6zM8 9.700v2h2v-2zm3 0v2h2v-2zm3 0v2h2v-2zM8 13.400v2h2v-2zm3 0v2h2v-2zm3 0v2h2v-2z"/><path d="M3.500 21.400h17"/>'),
+  agendaCheia: svg('<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M8 1.800a1 1 0 0 1 1 1V4h6V2.800a1 1 0 1 1 2 0V4h1a3 3 0 0 1 3 3v11.500a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h1V2.800a1 1 0 0 1 1-1zM5.200 9v1.700h13.600V9zM12 13a1.700 1.700 0 0 0-.800 3.200V18h1.600v-1.800A1.700 1.700 0 0 0 12 13z"/>'),
   agenda: svg('<rect x="4" y="5" width="16" height="15.500" rx="2"/><path d="M4 9.500h16M8.500 3v4M15.500 3v4M12 13v2.500"/><path d="M12 13h.01" stroke-width="2.600"/>'), menu: svg('<path d="M4 6.500h16M4 12h16M4 17.500h16"/>'),
   sino: svg('<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 1.500h-15zM10 20.500a2.200 2.200 0 0 0 4 0"/>'), voltar: svg('<path d="m14.500 6-6 6 6 6"/>'), seta: svg('<path d="m9.500 6 6 6-6 6"/>'),
   barras: svg('<path d="M4 6v12M7 6v12M10.500 6v12M13 6v12M16.500 6v12M20 6v12" stroke-width="1.900"/>'), camera: svg('<path d="M3.500 8.500a2 2 0 0 1 2-2h2.200L9.300 4h5.400l1.600 2.500h2.200a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.600"/>'), papel: svg('<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>'), lixo: svg('<path d="M5 7h14M9.500 7V4.500h5V7M7 7l.8 13h8.400L17 7"/>'),
@@ -16,7 +20,7 @@ const I = {
 export function criarTelas(T) {
   const { E, state, gd, h, $main, $modal, brl, brl0, pct, fmtData, hojeISO, ctx, analisePadrao, imovel, go, commit, toast, msgErro, confirmar, field, inNum, vistas, X } = T;
   const $abas = document.getElementById('abas'), icone = (n, classe = 'icone') => h('span', { class: classe, html: I[n] });
-  const ABAS = [['painel', 'Painel', 'casa'], ['imoveis', 'Imóveis', 'predio'], ['calendario', 'Agenda', 'agenda'], ['mais', 'Mais', 'menu']];
+  const ABAS = [['painel', 'Painel', 'casa', 'casaCheia'], ['imoveis', 'Imóveis', 'predio', 'predioCheio'], ['calendario', 'Agenda', 'agenda', 'agendaCheia'], ['mais', 'Mais', 'menu', 'menu']];
   const DONA = { imovel: 'imoveis', documentos: 'imoveis', vendidos: 'imoveis', indices: 'mais', remessas: 'mais', imposto: 'mais', config: 'mais', ligar: 'mais' }; // aba acesa em cada tela; as outras não mostram a barra
   const api = window.api;
 
@@ -345,9 +349,13 @@ export function criarTelas(T) {
     $main.replaceChildren(...[nos].flat(Infinity).filter(Boolean)); $main.scrollTop = mesma ? y : 0;
     const dona = DONA[state.view.tipo] || (raiz(state.view) ? state.view.tipo : null);
     $abas.hidden = !dona;
-    $abas.replaceChildren(...ABAS.map(([t, nome, ic]) => h('button', { class: t === dona ? 'ativa' : '', 'aria-current': t === dona ? 'page' : null, onclick: () => go(t) }, icone(ic), h('span', null, nome))));
+    $abas.replaceChildren(...ABAS.map(([t, nome, ic, cheio]) => h('button', { class: t === dona ? 'ativa' : '', 'aria-current': t === dona ? 'page' : null, onclick: () => go(t) }, icone(t === dona ? cheio : ic), h('span', null, nome))));
     reagendar();
   }
+  // antes da 140, o Capacitor encurta a tela em vez de informar a altura dos botões do sistema (SystemBars)
+  document.body.classList.toggle('encurtada', +(navigator.userAgent.match(/Chrome\/(\d+)/)?.[1] || 999) < 140);
+  // com o teclado aberto o menu sai, para não cobrir o campo
+  let alto = innerHeight, largo = innerWidth; addEventListener('resize', () => { if (innerWidth !== largo) { largo = innerWidth; alto = innerHeight; } alto = Math.max(alto, innerHeight); document.body.classList.toggle('teclado', innerHeight < alto - 150); });
   let relogio = null;
   const reagendar = () => { clearTimeout(relogio); relogio = setTimeout(() => avisos.agendar(E, state.data, ctx()).catch(() => {}), 1200); };
 

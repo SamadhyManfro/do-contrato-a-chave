@@ -1,9 +1,11 @@
 package io.github.samadhymanfro.docontratoachave;
 
+import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowManager;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.SystemBarStyle;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -12,7 +14,8 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(Atualizador.class);
         super.onCreate(savedInstanceState);
-        EdgeToEdge.enable(this);
+        // o app é sempre escuro: relógio e botões do Android brancos, sem a faixa do sistema atrás deles, mesmo com o celular no tema claro
+        EdgeToEdge.enable(this, SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT));
         // na lista de apps recentes não aparece a imagem com os valores
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(false);
     }
