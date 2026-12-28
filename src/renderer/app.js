@@ -95,33 +95,38 @@ function toast(msg) {
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
-let saveTimer = null;
+let saveTimer = null, saveDesde = 0;
 const sv = { fase: '', quando: null, falhas: 0 }; // salvamento neste computador: 'salvando', 'erro' ou ''
 function salvar() {
   clearTimeout(saveTimer);
   sv.fase = 'salvando'; pintarSalvo();
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    window.api.salvar(state.data).then(r => {
-      if (r?.recarregar) { fecharJa = true; return location.reload(); }
-      if (r?.backupErro && r.backupErro !== state.ultimoErroBackup) toast('Backup em outra pasta falhou: ' + r.backupErro);
-      state.ultimoErroBackup = r?.backupErro || null;
-      if (!saveTimer) sv.fase = '';
-      sv.quando = new Date();
-      agendarDrive(); pintarSalvo();
-      sv.falhas = 0;
-    }).catch(e => {
-      sv.fase = 'erro'; pintarSalvo();
-      if (!sv.falhas++) toast('Não foi possível salvar. O app vai tentar de novo sozinho. ' + msgErro(e));
-      if (!saveTimer) saveTimer = setTimeout(salvar, 5000);
-    });
-  }, 250);
+  // junta alterações seguidas, mas sem adiar mais de 1 s: a busca dos índices também salva e empurrava a gravação
+  saveDesde ||= Date.now();
+  saveTimer = setTimeout(gravar, Math.max(0, Math.min(250, saveDesde + 1000 - Date.now())));
+}
+/** Sem esperar: usado quando o app do celular sai da tela. */
+const salvarJa = () => { if (saveTimer) { clearTimeout(saveTimer); gravar(); } };
+function gravar() {
+  saveTimer = null; saveDesde = 0;
+  window.api.salvar(state.data).then(r => {
+    if (r?.recarregar) { fecharJa = true; return location.reload(); }
+    if (r?.backupErro && r.backupErro !== state.ultimoErroBackup) toast('Backup em outra pasta falhou: ' + r.backupErro);
+    state.ultimoErroBackup = r?.backupErro || null;
+    if (!saveTimer) sv.fase = '';
+    sv.quando = new Date();
+    agendarDrive(); pintarSalvo();
+    sv.falhas = 0;
+  }).catch(e => {
+    sv.fase = 'erro'; pintarSalvo();
+    if (!sv.falhas++) toast('Não foi possível salvar. O app vai tentar de novo sozinho. ' + msgErro(e));
+    if (!saveTimer) saveTimer = setTimeout(salvar, 5000);
+  });
 }
 // fechar a janela logo depois de editar não pode perder a alteração; se falta enviar ao Drive, pergunta antes
 let fecharJa = false;
 addEventListener('beforeunload', (e) => {
   const falta = envioPendente();
-  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null;
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; saveDesde = 0;
     if (!window.api.salvarAgora(state.data) && !fecharJa) { e.preventDefault(); salvar(); setTimeout(modalNaoSalvou, 0); return; } // não fecha perdendo a alteração
     sv.fase = ''; agendarDrive();
   }
@@ -1918,7 +1923,7 @@ function render() {
 
 (async function init() {
   state.data = await window.api.carregar();
-  if (window.api.telas) movel = window.api.telas({ E, state, gd, sv, h, $main, $modal, brl, brl0, pct, num, eur, fmtData, hojeISO, ctx, analisePadrao, imovel, go, commit, salvar, render, toast, msgErro, abrirModal, confirmar, field, inSelect, inNum, campoDinheiro, segmented, barraEnvio, textoDrive, indicadorSalvo, enviarDrive, atualizarIndices, novoImovel, carregarExemplo, destruirGraficos, modalParcela, modalSerie, modalComentario, listaDeCopias, trocarNoLugar, horaDe, modalAparelhos, envioPendente, CATEGORIAS_ANEXO, X,
+  if (window.api.telas) movel = window.api.telas({ E, state, gd, sv, h, $main, $modal, brl, brl0, pct, num, eur, fmtData, hojeISO, ctx, analisePadrao, imovel, go, commit, salvar, salvarJa, render, toast, msgErro, abrirModal, confirmar, field, inSelect, inNum, campoDinheiro, segmented, barraEnvio, textoDrive, indicadorSalvo, enviarDrive, atualizarIndices, novoImovel, carregarExemplo, destruirGraficos, modalParcela, modalSerie, modalComentario, listaDeCopias, trocarNoLugar, horaDe, modalAparelhos, envioPendente, CATEGORIAS_ANEXO, X,
     vistas: { indices: viewIndices, remessas: viewRemessas, vendidos: viewVendidos, resumo: abaResumo, previsao: abaPrevisao, financiamento: abaFinanciamento, custos: abaCustos, analise: abaAnalise, contrato: abaContrato, obra: X.abaObra, aluguel: X.abaAluguel, imposto: X.viewImposto } });
   window.api.tema(state.data.settings.tema || 'sistema');
   render();

@@ -81,6 +81,7 @@ export function criarTelas(T) {
   async function atualizarApp() {
     if (andamento) return;
     andamento = 'Começando…'; pintarAndamento();
+    T.salvarJa();
     try { await api.atualizar(); } catch (e) { toast(msgErro(e)); }
     andamento = null; pintarAndamento();
   }
@@ -366,7 +367,7 @@ export function criarTelas(T) {
   let ultimaVez = Date.now();
   App.addListener('appStateChange', ({ isActive }) => {
     bloqueio.mudou(isActive);
-    if (!isActive) { ultimaVez = Date.now(); camera?.fechar(); if (camera) { camera = null; ultima = ''; semAbrir = true; T.render(); semAbrir = false; } return; }
+    if (!isActive) { T.salvarJa(); ultimaVez = Date.now(); camera?.fechar(); if (camera) { camera = null; ultima = ''; semAbrir = true; T.render(); semAbrir = false; } return; }
     if (state.data && Date.now() - ultimaVez > 30000) { if (!document.activeElement?.matches('input, select, textarea') && !$modal.open) T.render(); T.enviarDrive({ conferir: true }); T.atualizarIndices(); }
     if (state.data) buscarVersao();
   });
